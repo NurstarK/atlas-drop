@@ -1247,6 +1247,65 @@ function mergeHintCells() {
   };
 }
 
+// Next-piece landing ghost (Settings › Next-piece ghost, default OFF). A very
+// faint second ghost showing where the NEXT queued piece (queue[0]) would land
+// if it were hard-dropped straight down into the CURRENT settled board, at its
+// spawn column and orientation. Purely a read: it drops a throwaway probe (never
+// the real queued piece, never the board) and reuses the same collides() the
+// active ghost uses, so it can't touch the board, score, events or level.
+// Returns null when there's nothing useful to show — no queue yet, the spawn
+// cells are already blocked, the probe still clears the top, or the landing
+// cells would overlap the active piece's current cells (which would read as one
+// confusing blob). Drawn weaker than the active ghost so the two never merge.
+function nextGhostCells() {
+  const piece = queue && queue[0];
+  if (!piece || !current) return null;
+  // Probe at the queued piece's spawn position; collides() reads row/col/shape.
+  const probe = { row: 0, col: piece.col, shape: piece.shape };
+  if (collides(probe, 0, 0)) return null;        // spawn cells already filled
+  let off = 0;
+  while (!collides(probe, off + 1, 0)) off += 1;
+  // Cells the active piece occupies right now — skip the hint on any overlap.
+  const occupied = new Set();
+  for (let r = 0; r < current.shape.length; r++) {
+    for (let c = 0; c < current.shape[r].length; c++) {
+      if (current.shape[r][c]) occupied.add(`${current.row + r}:${current.col + c}`);
+    }
+  }
+  const cells = [];
+  for (let r = 0; r < piece.shape.length; r++) {
+    for (let c = 0; c < piece.shape[r].length; c++) {
+      if (!piece.shape[r][c]) continue;
+      const br = probe.row + r + off;
+      const bc = probe.col + c;
+      if (br < 0) return null;                    // probe still clears the top
+      if (occupied.has(`${br}:${bc}`)) return null;  // overlaps the active piece
+      cells.push([br, bc]);
+    }
+  }
+  return { cells, color: COUNTRIES[piece.country].color };
+}
+
+// Draw the next-piece landing ghost: a thin, fine-dashed, low-alpha outline in
+// the next piece's country colour, inset further and far weaker than the active
+// ghost so it reads as a secondary, plan-ahead hint and never as the live piece.
+function drawNextGhost(ng) {
+  bctx.save();
+  bctx.lineWidth = 1.5;
+  bctx.setLineDash([3, 4]);
+  bctx.strokeStyle = ng.color;
+  bctx.fillStyle = ng.color;
+  for (const [r, c] of ng.cells) {
+    if (r < 0) continue;
+    roundedPath(bctx, c * CELL + 4, r * CELL + 4, CELL - 8, CELL - 8, 3);
+    bctx.globalAlpha = 0.13;
+    bctx.fill();
+    bctx.globalAlpha = 0.34;
+    bctx.stroke();
+  }
+  bctx.restore();
+}
+
 // Overlay-only effects (flashes, expanding rings, row sweeps). Rendered on top
 // of the settled board every frame; each effect fades out and self-removes.
 function drawEffects(now) {
@@ -1446,6 +1505,13 @@ function draw() {
 
   if (!gameOver && current) {
     const country = COUNTRIES[current.country];
+    // Next-piece ghost — a faint outline of where queue[0] would land, drawn
+    // first so it sits UNDER the active ghost / merge hint and never competes
+    // with them. Optional (Settings › Next-piece ghost, default off), read-only.
+    if (Settings.nextGhost()) {
+      const ng = nextGhostCells();
+      if (ng) drawNextGhost(ng);
+    }
     // Ghost — the landing-position outline. Optional (Settings › Ghost piece);
     // drawing it is read-only, so skipping it changes nothing but the view.
     if (Settings.ghost()) {

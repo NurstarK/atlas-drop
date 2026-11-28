@@ -6,6 +6,9 @@
    game overlays. Three persisted options:
 
      • Ghost piece  — show (or hide) the landing-position outline.
+     • Next-piece ghost — (default OFF) a very faint second ghost showing where
+                      the NEXT queued piece would land on the current board, for
+                      players who want to plan a move ahead.
      • Merge hint   — glow the landing cells when a hard drop right now would
                       complete a city merge (or cascade into a continent clear).
      • Grid lines   — show (or hide) the faint lines between board cells.
@@ -39,7 +42,7 @@ window.Settings = (function () {
   const KEY = "atlasdrop.settings";
   const MIN_LEVEL = 1;
   const MAX_LEVEL = 10;
-  const DEFAULTS = { ghost: true, mergeHint: true, grid: true, presence: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, startLevel: 1 };
+  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, grid: true, presence: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, startLevel: 1 };
 
   // Round and clamp an arbitrary value to a valid starting level (1–10).
   function clampLevel(n) {
@@ -51,13 +54,14 @@ window.Settings = (function () {
   // Read persisted settings, tolerating missing / corrupt / partial / legacy
   // JSON — any field that is absent or the wrong type falls back to its default.
   function load() {
-    const s = { ghost: DEFAULTS.ghost, mergeHint: DEFAULTS.mergeHint, grid: DEFAULTS.grid, presence: DEFAULTS.presence, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, startLevel: DEFAULTS.startLevel };
+    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, grid: DEFAULTS.grid, presence: DEFAULTS.presence, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, startLevel: DEFAULTS.startLevel };
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const p = JSON.parse(raw);
         if (p && typeof p === "object") {
           if (typeof p.ghost === "boolean") s.ghost = p.ghost;
+          if (typeof p.nextGhost === "boolean") s.nextGhost = p.nextGhost;
           if (typeof p.mergeHint === "boolean") s.mergeHint = p.mergeHint;
           if (typeof p.grid === "boolean") s.grid = p.grid;
           if (typeof p.presence === "boolean") s.presence = p.presence;
@@ -91,6 +95,7 @@ window.Settings = (function () {
   const root = hasDoc ? document.getElementById("settings") : null;
   const backBtn = hasDoc ? document.getElementById("settings-back") : null;
   const ghostBtn = hasDoc ? document.getElementById("set-ghost") : null;
+  const nextGhostBtn = hasDoc ? document.getElementById("set-nextghost") : null;
   const mergeBtn = hasDoc ? document.getElementById("set-mergehint") : null;
   const gridBtn = hasDoc ? document.getElementById("set-grid") : null;
   const presenceBtn = hasDoc ? document.getElementById("set-presence") : null;
@@ -112,6 +117,7 @@ window.Settings = (function () {
   // Paint every control from the current state.
   function reflect() {
     reflectToggle(ghostBtn, state.ghost);
+    reflectToggle(nextGhostBtn, state.nextGhost);
     reflectToggle(mergeBtn, state.mergeHint);
     reflectToggle(gridBtn, state.grid);
     reflectToggle(presenceBtn, state.presence);
@@ -125,6 +131,7 @@ window.Settings = (function () {
   }
 
   function setGhost(on) { state.ghost = !!on; save(); reflect(); }
+  function setNextGhost(on) { state.nextGhost = !!on; save(); reflect(); }
   function setMergeHint(on) { state.mergeHint = !!on; save(); reflect(); }
   function setGrid(on) { state.grid = !!on; save(); reflect(); }
   function setPresence(on) { state.presence = !!on; save(); reflect(); }
@@ -161,6 +168,7 @@ window.Settings = (function () {
   /* ----------------------------- Wiring ----------------------------- */
   if (backBtn) backBtn.addEventListener("click", close);
   if (ghostBtn) ghostBtn.addEventListener("click", () => setGhost(!state.ghost));
+  if (nextGhostBtn) nextGhostBtn.addEventListener("click", () => setNextGhost(!state.nextGhost));
   if (mergeBtn) mergeBtn.addEventListener("click", () => setMergeHint(!state.mergeHint));
   if (gridBtn) gridBtn.addEventListener("click", () => setGrid(!state.grid));
   if (presenceBtn) presenceBtn.addEventListener("click", () => setPresence(!state.presence));
@@ -181,6 +189,7 @@ window.Settings = (function () {
     // Live getters the game reads — never cached on the game's side, so a change
     // here takes effect on the very next frame (ghost / grid) or next run (level).
     ghost: () => state.ghost,
+    nextGhost: () => state.nextGhost,
     mergeHint: () => state.mergeHint,
     grid: () => state.grid,
     presence: () => state.presence,

@@ -35,7 +35,12 @@ describes the **real** behaviour of the code, not an idealized version.
   (**Type accents**, section 14).
 - A new piece **spawns at the top**, horizontally centred
   (`col = floor((10 − piece width) / 2)`, `row = 0`).
-- A **ghost** outline shows where the current piece will land.
+- A **ghost** outline shows where the current piece will land. An optional
+  **next-piece ghost** (Settings › Next-piece ghost, **off** by default) adds a
+  fainter second outline showing where the *next* queued piece would land if it
+  were dropped straight down into the board as it stands now, for players who
+  want to plan a move ahead. It is purely a display aid — read-only, drawn weaker
+  than the main ghost, and hidden whenever it would overlap the active piece.
 
 ### Rotation
 
@@ -576,7 +581,7 @@ recorded — it never changes the rules, scoring, or mechanics above.
 ## 14. Settings
 
 A small **Settings** overlay opens from the **⚙** gear button next to **Study**
-on the start, pause, and game-over overlays. It holds nine options, all
+on the start, pause, and game-over overlays. It holds ten options, all
 remembered in `localStorage` (so they survive reloads; if storage is blocked,
 for example on a `file://` page, the game still plays and just doesn't remember
 them). Close it with **Back** or the **Esc** key — like Study, it layers on top
@@ -585,6 +590,7 @@ and never disturbs the game underneath.
 | Option | Default | Effect |
 | --- | --- | --- |
 | **Ghost piece** | On | Show (or hide) the dashed landing-position outline. |
+| **Next-piece ghost** | Off | Add a fainter second outline showing where the **next** queued piece would land on the board as it stands now, so you can plan a move ahead. Read-only; hidden when it would overlap the active piece. See section 1. |
 | **Merge hint** | On | Glow the piece's landing cells when a hard drop *right now* would complete a city merge (rule B) — or cascade into a continent clear (rule C). See below. |
 | **Grid lines** | On | Show (or hide) the faint lines between board cells (the board background is unchanged either way). |
 | **Continent strip** | Off | *Desktop only.* Show a live, read-only count of each continent's **country tiles** on the board, so you can see which continent is near a continent clear. See below. |
