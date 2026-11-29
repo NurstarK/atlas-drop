@@ -244,6 +244,55 @@ const TYPE_ACCENT = {
   L: "#f97316", // orange
 };
 
+// Colourblind continent markers (Settings › Colourblind markers, default off).
+// The game leans on continent HUE to do the colour work, which is hard for
+// colourblind players (Europe's blues vs South America's teals, Asia's reds vs
+// Africa's golds). This gives each of the six continents one fixed, simple SHAPE
+// — drawn with canvas / SVG primitives, never an emoji or font glyph (those
+// render inconsistently across platforms) — so continents are distinguishable
+// without relying on colour alone. The mark is drawn in the corner of each merged
+// COUNTRY tile (city tiles already carry a readable code, so they need none) and
+// mirrored beside the legend rows and the continent presence strip.
+const CONTINENT_MARKER = {
+  europe:   "circle",
+  asia:     "triangle",
+  namerica: "square",
+  samerica: "diamond",
+  africa:   "cross",
+  oceania:  "star",
+};
+
+// Vertices of a continent marker's shape as [x, y] pairs around (cx, cy) with
+// the given radius, or null for the round / square shapes (each renderer draws
+// those with its own primitive). Shared by the canvas tiles and the SVG legend /
+// presence markers, so the six shapes stay identical wherever they appear.
+function markerPoints(shape, cx, cy, rad) {
+  if (shape === "triangle") {
+    return [[cx, cy - rad], [cx + rad * 0.92, cy + rad * 0.72], [cx - rad * 0.92, cy + rad * 0.72]];
+  }
+  if (shape === "diamond") {
+    return [[cx, cy - rad], [cx + rad, cy], [cx, cy + rad], [cx - rad, cy]];
+  }
+  if (shape === "cross") {
+    const t = rad * 0.4;   // half-thickness of the plus arms
+    return [
+      [cx - t, cy - rad], [cx + t, cy - rad], [cx + t, cy - t], [cx + rad, cy - t],
+      [cx + rad, cy + t], [cx + t, cy + t], [cx + t, cy + rad], [cx - t, cy + rad],
+      [cx - t, cy + t], [cx - rad, cy + t], [cx - rad, cy - t], [cx - t, cy - t],
+    ];
+  }
+  if (shape === "star") {
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + i * Math.PI / 5;
+      const rr = i % 2 === 0 ? rad : rad * 0.45;
+      pts.push([cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr]);
+    }
+    return pts;
+  }
+  return null;   // circle / square
+}
+
 /* ------------------------------ State --------------------------------- */
 let board;            // ROWS x COLS, each cell null or a tile object
 let current;          // active falling piece
@@ -1064,6 +1113,71 @@ function roundedPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// Draw a continent's colourblind marker into the top-left corner of a tile at
+// (px, py). A dark backing chip guarantees the near-white shape reads over the
+// flag and over any country colour. Overlay-only: it draws, nothing else.
+function drawContinentMarker(ctx, px, py, size, continent) {
+  const shape = CONTINENT_MARKER[continent];
+  if (!shape) return;
+  const rad = size * 0.15;
+  const cx = px + size * 0.26, cy = py + size * 0.26;
+  ctx.save();
+  // Backing chip for contrast.
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad * 1.55, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(10,14,32,0.72)";
+  ctx.fill();
+  // The shape itself.
+  ctx.beginPath();
+  const pts = markerPoints(shape, cx, cy, rad);
+  if (!pts) {
+    if (shape === "circle") ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    else ctx.rect(cx - rad, cy - rad, rad * 2, rad * 2);   // square
+  } else {
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.96)";
+  ctx.fill();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(0,0,0,0.6)";
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Build an inline SVG of a continent's marker shape for the legend row and the
+// presence strip — the same six shapes the board tiles draw, in vanilla SVG
+// primitives (no emoji / font glyph) so they render identically everywhere.
+// Returns an <svg> element, or null for an unknown continent / headless context.
+function continentMarkerSVG(continent, cls) {
+  const shape = CONTINENT_MARKER[continent];
+  if (!shape || typeof document === "undefined") return null;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const pts = markerPoints(shape, 10, 10, 8);
+  let node;
+  if (!pts) {
+    if (shape === "circle") {
+      node = document.createElementNS(NS, "circle");
+      node.setAttribute("cx", "10"); node.setAttribute("cy", "10"); node.setAttribute("r", "8");
+    } else {
+      node = document.createElementNS(NS, "rect");
+      node.setAttribute("x", "2"); node.setAttribute("y", "2");
+      node.setAttribute("width", "16"); node.setAttribute("height", "16");
+      node.setAttribute("rx", "1.5");
+    }
+  } else {
+    node = document.createElementNS(NS, "polygon");
+    node.setAttribute("points", pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+  }
+  svg.appendChild(node);
+  return svg;
+}
+
 function drawTile(ctx, px, py, size, tile, alpha) {
   ctx.save();
   if (alpha != null) ctx.globalAlpha = alpha;
@@ -1092,6 +1206,12 @@ function drawTile(ctx, px, py, size, tile, alpha) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(tile.flag, px + size / 2, py + size / 2 + 1);
+    // Colourblind continent marker (Settings › Colourblind markers, default off):
+    // a fixed per-continent shape in the corner so the continent reads without
+    // relying on hue. Only on merged country tiles; read-only, cosmetic.
+    if (tile.continent && typeof Settings !== "undefined" && Settings.cbMarkers()) {
+      drawContinentMarker(ctx, px, py, size, tile.continent);
+    }
   } else {
     roundedPath(ctx, x, y, s, s, 4);
     ctx.fillStyle = tile.color;
@@ -1664,6 +1784,7 @@ function renderPresenceStrip() {
     const dot = document.createElement("span");
     dot.className = "pres-dot";
     dot.style.background = cont.swatch;
+    const mk = continentMarkerSVG(k, "pres-marker");   // CSS-gated colourblind shape
     const name = document.createElement("span");
     name.className = "pres-name";
     name.textContent = cont.name;
@@ -1671,6 +1792,7 @@ function renderPresenceStrip() {
     n.className = "pres-count";
     n.textContent = String(counts[k]);
     row.appendChild(dot);
+    if (mk) row.appendChild(mk);
     row.appendChild(name);
     row.appendChild(n);
     el.presenceRows.appendChild(row);
@@ -1810,6 +1932,10 @@ function buildLegend() {
     sw.style.background = cont.swatch;
     sw.style.color = cont.swatch;      // drives the swatch's hue-matched glow
     head.appendChild(sw);
+    // Colourblind shape marker (shown only when Settings › Colourblind markers
+    // is on, via the body.cb-markers CSS gate), mirroring the on-tile marker.
+    const mk = continentMarkerSVG(key, "cont-marker");
+    if (mk) head.appendChild(mk);
     head.appendChild(document.createTextNode(cont.name));
 
     const list = document.createElement("div");

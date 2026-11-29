@@ -125,6 +125,16 @@ There are two kinds of tile on the board:
 - **Country tile** — a merged country (the country's flag on a gold-bordered
   cell). Created by a city merge (rule below).
 
+**Colourblind markers (optional).** Because the game leans on continent **hue**,
+**Settings › Colourblind markers** (section 14, default off) draws a fixed
+**shape** per continent in the corner of each merged **country tile** — circle
+(Europe), triangle (Asia), square (North & Central America), diamond (South
+America), cross (Africa), star (Oceania) — and mirrors that shape beside each
+legend row and in the continent presence strip, so continents are
+distinguishable without relying on colour. City tiles are unmarked (they already
+show a code). It is purely a display aid: no rule, score, or tile meaning
+changes.
+
 ---
 
 ## 3. Locking a piece
@@ -581,7 +591,7 @@ recorded — it never changes the rules, scoring, or mechanics above.
 ## 14. Settings
 
 A small **Settings** overlay opens from the **⚙** gear button next to **Study**
-on the start, pause, and game-over overlays. It holds ten options, all
+on the start, pause, and game-over overlays. It holds eleven options, all
 remembered in `localStorage` (so they survive reloads; if storage is blocked,
 for example on a `file://` page, the game still plays and just doesn't remember
 them). Close it with **Back** or the **Esc** key — like Study, it layers on top
@@ -594,6 +604,7 @@ and never disturbs the game underneath.
 | **Merge hint** | On | Glow the piece's landing cells when a hard drop *right now* would complete a city merge (rule B) — or cascade into a continent clear (rule C). See below. |
 | **Grid lines** | On | Show (or hide) the faint lines between board cells (the board background is unchanged either way). |
 | **Continent strip** | Off | *Desktop only.* Show a live, read-only count of each continent's **country tiles** on the board, so you can see which continent is near a continent clear. See below. |
+| **Colourblind markers** | Off | Draw a fixed **shape** per continent on each merged **country tile** (and beside the legend and presence rows) so continents read without relying on hue. See below. |
 | **Board theme** | Indigo | Pick the board's colour theme: **Indigo** (default), **Midnight** (near-black), or **Contrast** (brighter, stronger grid). See below. |
 | **New-player hints** | On | Show the one-time **Hold** and **Next** coachmarks on your first game (see below). |
 | **Type accents** | On | Draw a faint, fixed per-**shape** colour bar under each piece in the **Hold** / **Next** previews, so the upcoming shapes read at a glance even when their country colours are close. Purely cosmetic — the cells keep their country colour. |
@@ -627,6 +638,19 @@ the board — it never touches the board, score, events, or level — and refres
 as merges and clears change the board. It is a strategic aid, so it defaults
 **off**; turn it on here to plan continent clears at a glance.
 
+**Colourblind markers.** The game uses each continent's **hue** to tell
+continents apart, which is hard when some of those hues are close for a
+colourblind player (Europe's blues vs South America's teals, Asia's reds vs
+Africa's golds). Turn this on and each continent also gets one fixed, simple
+**shape** — **circle** Europe, **triangle** Asia, **square** North & Central
+America, **diamond** South America, **cross** Africa, **star** Oceania — drawn in
+the corner of every merged **country tile**, and mirrored beside each legend row
+and each continent in the presence strip. The shapes are drawn with plain
+canvas / SVG primitives (never an emoji or font glyph, which render
+inconsistently). City tiles are left unmarked — they already show a readable
+code. It is a pure display aid: read-only with respect to the board, score,
+events and level, so no rule, scoring, or tile meaning changes. Defaults **off**.
+
 **Board theme.** Choose the board's look: **Indigo** (the default deep-indigo
 night), **Midnight** (a near-black board for a darker, calmer table), or
 **Contrast** (a brighter board with stronger grid lines for readability). The
@@ -646,9 +670,9 @@ once dismissed (a flag is remembered in `localStorage`). They are view-only — 
 only point at existing UI — and can be switched off here before they ever appear.
 
 Every option is purely a **display or starting-condition** preference: the ghost,
-merge-hint, grid, continent-strip, new-player-hint, type-accent, level-up-effect,
-and resume-countdown toggles only affect what is drawn or played (or how a run
-resumes), and the starting level only seeds the
+merge-hint, grid, continent-strip, colourblind-marker, new-player-hint,
+type-accent, level-up-effect, and resume-countdown toggles only affect what is
+drawn or played (or how a run resumes), and the starting level only seeds the
 level a new endless game begins at (section 6).
 Settings never changes the board, the three clearing mechanics, cascades, scoring,
 or the running of a game.

@@ -121,7 +121,8 @@ panel. Toggle the **ghost piece** (the landing-position outline), the
 **next-piece ghost** (a fainter second outline showing where the *next* queued
 piece would land, **off** by default — a plan-ahead aid), the **merge
 hint** (see below), the **grid lines**, the **continent strip** (see below),
-the **new-player hints** (see below), the **type accents** (the per-shape
+the **colourblind markers** (see below), the **new-player hints** (see below),
+the **type accents** (the per-shape
 colour bars under the Hold / Next preview pieces), the **level-up effects**
 (see below), and the **resume countdown** (a "3 · 2 · 1" pre-roll over a frozen
 board when you unpause, on by default — see below)
@@ -140,6 +141,15 @@ see at a glance which continent is closest to a three-tile continent clear
 (a continent at three tiles is highlighted). It only reads the board and never
 touches the score, level, or play; it is hidden on phones, where the one-screen
 layout has no room for it.
+
+**Colourblind markers** (**off** by default) help when continent hues are hard
+to tell apart: each continent also gets a fixed **shape** — circle (Europe),
+triangle (Asia), square (North & Central America), diamond (South America), cross
+(Africa), star (Oceania) — drawn in the corner of every merged **country tile**
+and mirrored beside each legend row and in the presence strip. The shapes are
+plain canvas / SVG primitives (no emoji or font glyphs), city tiles stay
+unmarked, and nothing about the rules or scoring changes — it is purely a display
+aid so continents read without relying on colour.
 
 The **board theme** picks the board's colour scheme — **Indigo** (default),
 **Midnight** (near-black), or **Contrast** (brighter, with stronger grid lines).

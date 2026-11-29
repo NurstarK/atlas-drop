@@ -15,6 +15,10 @@
      • Continent strip — (desktop only, default OFF) show a live count of each
                       continent's country tiles on the board so a player can see
                       which continent is near a >=3 continent clear.
+     • Colourblind markers — (default OFF) draw a fixed per-continent SHAPE in the
+                      corner of each merged country tile (and beside the legend /
+                      presence rows) so continents are distinguishable without
+                      relying on hue alone.
      • New-player hints — show the one-time Hold / Next coachmarks on a first
                       game (see coachmarks.js). Toggling this off also clears any
                       coachmark currently on screen.
@@ -42,7 +46,7 @@ window.Settings = (function () {
   const KEY = "atlasdrop.settings";
   const MIN_LEVEL = 1;
   const MAX_LEVEL = 10;
-  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, grid: true, presence: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, startLevel: 1 };
+  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, grid: true, presence: false, cbMarkers: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, startLevel: 1 };
 
   // Round and clamp an arbitrary value to a valid starting level (1–10).
   function clampLevel(n) {
@@ -54,7 +58,7 @@ window.Settings = (function () {
   // Read persisted settings, tolerating missing / corrupt / partial / legacy
   // JSON — any field that is absent or the wrong type falls back to its default.
   function load() {
-    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, grid: DEFAULTS.grid, presence: DEFAULTS.presence, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, startLevel: DEFAULTS.startLevel };
+    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, grid: DEFAULTS.grid, presence: DEFAULTS.presence, cbMarkers: DEFAULTS.cbMarkers, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, startLevel: DEFAULTS.startLevel };
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -65,6 +69,7 @@ window.Settings = (function () {
           if (typeof p.mergeHint === "boolean") s.mergeHint = p.mergeHint;
           if (typeof p.grid === "boolean") s.grid = p.grid;
           if (typeof p.presence === "boolean") s.presence = p.presence;
+          if (typeof p.cbMarkers === "boolean") s.cbMarkers = p.cbMarkers;
           if (typeof p.hints === "boolean") s.hints = p.hints;
           if (typeof p.typeTint === "boolean") s.typeTint = p.typeTint;
           if (typeof p.levelFx === "boolean") s.levelFx = p.levelFx;
@@ -99,6 +104,7 @@ window.Settings = (function () {
   const mergeBtn = hasDoc ? document.getElementById("set-mergehint") : null;
   const gridBtn = hasDoc ? document.getElementById("set-grid") : null;
   const presenceBtn = hasDoc ? document.getElementById("set-presence") : null;
+  const cbMarkersBtn = hasDoc ? document.getElementById("set-cbmarkers") : null;
   const hintsBtn = hasDoc ? document.getElementById("set-hints") : null;
   const typeTintBtn = hasDoc ? document.getElementById("set-typetint") : null;
   const levelFxBtn = hasDoc ? document.getElementById("set-levelfx") : null;
@@ -121,7 +127,11 @@ window.Settings = (function () {
     reflectToggle(mergeBtn, state.mergeHint);
     reflectToggle(gridBtn, state.grid);
     reflectToggle(presenceBtn, state.presence);
+    reflectToggle(cbMarkersBtn, state.cbMarkers);
     reflectToggle(hintsBtn, state.hints);
+    // The legend / presence-strip shape markers are CSS-gated by this body class,
+    // so they appear and disappear the instant the toggle changes (no rebuild).
+    if (hasDoc && document.body) document.body.classList.toggle("cb-markers", state.cbMarkers);
     reflectToggle(typeTintBtn, state.typeTint);
     reflectToggle(levelFxBtn, state.levelFx);
     reflectToggle(resumeBtn, state.resumeCountdown);
@@ -135,6 +145,7 @@ window.Settings = (function () {
   function setMergeHint(on) { state.mergeHint = !!on; save(); reflect(); }
   function setGrid(on) { state.grid = !!on; save(); reflect(); }
   function setPresence(on) { state.presence = !!on; save(); reflect(); }
+  function setCbMarkers(on) { state.cbMarkers = !!on; save(); reflect(); }
   // Turning the new-player hints off should also clear any coachmark currently
   // on screen (e.g. the player paused their first game to open Settings).
   function setHints(on) {
@@ -172,6 +183,7 @@ window.Settings = (function () {
   if (mergeBtn) mergeBtn.addEventListener("click", () => setMergeHint(!state.mergeHint));
   if (gridBtn) gridBtn.addEventListener("click", () => setGrid(!state.grid));
   if (presenceBtn) presenceBtn.addEventListener("click", () => setPresence(!state.presence));
+  if (cbMarkersBtn) cbMarkersBtn.addEventListener("click", () => setCbMarkers(!state.cbMarkers));
   if (hintsBtn) hintsBtn.addEventListener("click", () => setHints(!state.hints));
   if (typeTintBtn) typeTintBtn.addEventListener("click", () => setTypeTint(!state.typeTint));
   if (levelFxBtn) levelFxBtn.addEventListener("click", () => setLevelFx(!state.levelFx));
@@ -193,6 +205,7 @@ window.Settings = (function () {
     mergeHint: () => state.mergeHint,
     grid: () => state.grid,
     presence: () => state.presence,
+    cbMarkers: () => state.cbMarkers,
     hints: () => state.hints,
     typeTint: () => state.typeTint,
     levelFx: () => state.levelFx,

@@ -1404,6 +1404,28 @@ body.has-touch .gamepad { display: flex; }
   padding-left: 22px;
 }
 
+/* --------------------- Colourblind continent markers ----------------- */
+/* Fixed per-continent shapes (Settings › Colourblind markers, default off).
+   Drawn on each merged country tile by the canvas, and mirrored here beside the
+   legend rows and the presence strip. Always present in the DOM but hidden
+   unless the body carries .cb-markers (settings.js toggles it), so the option
+   flips instantly without rebuilding the legend. The shape is filled with the
+   row's continent hue (set via --hue on the row) with a faint outline. */
+.cont-marker,
+.pres-marker {
+  display: none;
+  flex: none;
+  fill: var(--hue, currentColor);
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 1;
+}
+
+.cont-marker { width: 15px; height: 15px; }
+.pres-marker { width: 13px; height: 13px; }
+
+body.cb-markers .cont-marker,
+body.cb-markers .pres-marker { display: inline-block; }
+
 /* ----------------------- Continent presence strip -------------------- */
 /* A thin, opt-in (Settings › Continent strip, default off), read-only live
    count of each continent's country tiles on the board — see game.js
