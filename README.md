@@ -1,17 +1,21 @@
 # Atlas Drop
 
-Tetris, but the blocks are cities. Group cities into countries, group countries
-into continents, and clear the board geographically.
+A geography merge puzzle. City districts fall onto a world map: group cities into
+countries, group countries into continents, and clear the map geographically.
+
+(Formerly "Tetropolis". Renamed and redesigned in Nov 2026 so the game stands on
+its own geography mechanic.)
 
 **Play:** https://nurstark.github.io/atlas-drop/
 
 ## How it works
 
-Every falling tetromino belongs to **one country** — each of its cells is a city
+Every falling district (a 3- or 5-cell piece) belongs to **one country** — each of its cells is a city
 tile (country colour, a real 3-letter city code). Stack them and three things can
 happen:
 
-1. **Classic clears** — fill a full row for the usual 100 / 300 / 500 / 800 points.
+1. **Trade routes** — fill a full row across the map. Worth `40 × tiles + 60 ×
+   distinct countries` on the route, more when several open at once.
 2. **City merge** — connect **4 or more** cities of the *same country* and they
    collapse into a single **country tile** (its flag on a gold-bordered cell).
    Worth `250 × group size`.
@@ -21,7 +25,7 @@ happen:
 After any clear or merge, gravity pulls tiles down and the rules re-check, so
 chains **cascade** — and each cascade step doubles its score (×2, ×4, …). Every
 score pops up on the board as a floating callout (`+1000`, `CONTINENT!`,
-`TETRIS!`), a **×N CHAIN** banner flashes when a cascade runs two or more steps,
+`WORLD TOUR!`), a **×N CHAIN** banner flashes when a cascade runs two or more steps,
 and the sidebar **Chain** counter lights up with how deep the combo went.
 
 **Hard drops land with a thump** — a bright flash along the piece's bottom edge, a
@@ -52,8 +56,8 @@ with precise scoring, cascade multipliers, gravity, leveling, and controls — s
 
 The world is 43 countries across 6 continents, coloured by continent hue:
 
-- **Europe** (blues / indigos): Italy, France, Germany, Spain, Portugal, Greece, Belgium, Netherlands, United Kingdom
-- **Asia** (reds / oranges): Japan, South Korea, China, India, Thailand, Vietnam, Russia
+- **Europe** (blues / indigos): Italy, France, Germany, Spain, Portugal, Greece, Belgium, Netherlands, United Kingdom, Russia (European cities)
+- **Asia** (reds / oranges): Japan, South Korea, China, India, Thailand, Vietnam
 - **North & Central America** (greens): USA, Canada, Mexico, Guatemala, El Salvador, Honduras, Nicaragua, Costa Rica, Panama
 - **South America** (teals / cyans): Brazil, Argentina, Colombia, Peru, Chile, Venezuela, Ecuador, Bolivia, Paraguay, Uruguay, Guyana, Suriname
 - **Africa** (golds): Nigeria, Egypt, South Africa
