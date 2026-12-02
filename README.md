@@ -218,6 +218,12 @@ continent-hue dot). If a new piece couldn't fit, it's outlined where it landed; 
 the board overflowed or you won a Sprint, you just see the final board. It's a
 read-only picture — it changes nothing.
 
+Below those, a tiny **score-over-time sparkline** charts the *shape* of the run —
+whether it was a steady climb or a quiet stretch capped by a late cascade spike.
+Your score is sampled every couple of seconds of active play (paused time doesn't
+count), and the line ends on your final score. A run too short or flat to chart is
+simply left out. Like everything on this panel, it's read-only.
+
 ## Best-chain record
 
 The game also remembers the **deepest cascade chain** you've ever pulled off, kept

@@ -379,6 +379,14 @@ pass that produced them (section 5).
   tiles placed). These are read-only tallies counted as the events happen — they
   never affect scoring, events, level, or the board. The panel appears only on
   game over, never on pause or the start screen.
+  - **Run recap sparkline:** below the stats, a small **score-over-time** line
+    chart shows the *shape* of the run — a steady climb or a late cascade spike.
+    Your score is sampled every ~2 seconds of active play (paused/backgrounded
+    time excluded, same clock as "time played"), and the line ends exactly at
+    your final score. It is read-only — just a picture of the score you already
+    earned — and, like the stats, appears only on game over (all three modes),
+    never on pause or the start screen. A run too short or flat to chart (an
+    instant top-out, or no points scored) simply omits it.
 - The **high-score table** (section 12) is shown on the start and game-over
   screens, and a run that makes the top 10 is named on game over. The pause
   overlay stays clean — no table, no name entry.

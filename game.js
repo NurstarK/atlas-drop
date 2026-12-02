@@ -365,6 +365,10 @@ const miniCanvas = document.getElementById("minimap-canvas");
 const mctx = miniCanvas ? miniCanvas.getContext("2d") : null;
 const goCanvas = document.getElementById("gameover-canvas");
 const goctx = goCanvas ? goCanvas.getContext("2d") : null;
+// Game-over run-recap sparkline (see renderRunRecapSparkline). Absent in an older
+// cached DOM, so every use is null-guarded.
+const sparkCanvas = document.getElementById("sparkline-canvas");
+const spctx = sparkCanvas ? sparkCanvas.getContext("2d") : null;
 
 // Logical (CSS-pixel) sizes every draw call works in. The canvases' backing
 // buffers are resized to match their on-screen size x devicePixelRatio (see
@@ -414,6 +418,7 @@ const el = {
   overlayShareBtn: document.getElementById("overlay-share-btn"),
   minimap: document.getElementById("overlay-minimap"),
   gameoverBoard: document.getElementById("overlay-gameover"),
+  overlaySparkline: document.getElementById("overlay-sparkline"),
   modeTag: document.getElementById("mode-tag"),
   presence: document.getElementById("presence"),
   presenceRows: document.getElementById("presence-rows"),
@@ -462,6 +467,12 @@ function newStats() {
     continentUse: {},   // city tiles placed, per continent -> most-used continent
     playMs: 0,          // accumulated active-play time (ms), paused time excluded
     segMs: 0,           // performance.now() at the start of the current play segment
+    // Game-over run-recap sparkline: (active-play ms, score) samples taken at a
+    // low cadence during play. Seeded with the origin so a short run still draws a
+    // line; capped and down-sampled (see sampleRunScore) so a long run stays bounded.
+    scoreSamples: [{ t: 0, s: 0 }],
+    sampleStepMs: 2000, // ms of active play between samples; doubles on overflow
+    lastSampleMs: 0,    // play-ms of the last sample taken
   };
 }
 
@@ -2006,6 +2017,7 @@ function showOverlay(title, text, btnLabel) {
   if (el.overlayShareBtn) el.overlayShareBtn.classList.add("hidden");
   if (el.minimap) el.minimap.classList.add("hidden");
   if (el.gameoverBoard) el.gameoverBoard.classList.add("hidden");
+  if (el.overlaySparkline) el.overlaySparkline.classList.add("hidden");
   if (el.overlayModeBtn) el.overlayModeBtn.classList.add("hidden");
   if (el.overlayModeBtn2) el.overlayModeBtn2.classList.add("hidden");
   if (el.overlayDaily) el.overlayDaily.classList.add("hidden");
@@ -2085,6 +2097,28 @@ function updateModeTag() {
 function sprintElapsedMs() {
   if (!stats) return 0;
   return paused ? stats.playMs : stats.playMs + (performance.now() - stats.segMs);
+}
+
+// Cap on the number of run-recap samples kept. Past this, the array is halved
+// (every other point dropped) and the cadence doubled, so even a very long run
+// keeps a bounded, shape-preserving sparkline.
+const SPARK_MAX = 180;
+
+// Sample (active-play ms, score) for the game-over run-recap sparkline. Called
+// from live play in loop() each frame, but only records when the cadence has
+// elapsed. READ-ONLY wrt game state — it only reads `score` and the segmented
+// play clock; it never writes board / score / events / level.
+function sampleRunScore(nowMs) {
+  if (!stats) return;
+  const t = stats.playMs + (nowMs - stats.segMs);   // live active-play ms
+  if (t - stats.lastSampleMs < stats.sampleStepMs) return;
+  stats.scoreSamples.push({ t, s: score });
+  stats.lastSampleMs = t;
+  if (stats.scoreSamples.length > SPARK_MAX) {
+    stats.scoreSamples = stats.scoreSamples.filter((_, i) => i % 2 === 0);
+    stats.sampleStepMs *= 2;
+    stats.lastSampleMs = stats.scoreSamples[stats.scoreSamples.length - 1].t;
+  }
 }
 
 // Format accumulated play time (ms) as m:ss.
@@ -2320,7 +2354,11 @@ function endGame() {
 
   // Close out the active-play clock for the stats panel. Game over only ever
   // fires from live play (never while paused), so the current segment is open.
-  if (stats) stats.playMs += performance.now() - stats.segMs;
+  if (stats) {
+    stats.playMs += performance.now() - stats.segMs;
+    // A final sample so the recap sparkline ends exactly at the finishing score.
+    stats.scoreSamples.push({ t: stats.playMs, s: score });
+  }
 
   if (sprint) {
     // Sprint keeps its own best-time record (its own localStorage key); it never
@@ -2348,6 +2386,7 @@ function endGame() {
     }
     showRunStats();               // this run's summary, below the sprint tag
     renderGameOverReplay();       // how it ended: the final board snapshot
+    renderRunRecapSparkline();    // the shape of the run: score over time
     showComboTag("sprint");       // best-chain goal for this mode
     showBadges();                 // achievements earned / still to unlock
     setModeButtons("sprint");     // offer a switch to Endless or Daily
@@ -2369,6 +2408,7 @@ function endGame() {
     showDailyTag(`🗓 Daily · ${Daily.todayKey()}${verdict ? " · " + verdict : ""}${streakTag}`);
     showRunStats();               // this run's summary, below the daily tag
     renderGameOverReplay();       // how it ended: the final board snapshot
+    renderRunRecapSparkline();    // the shape of the run: score over time
     // Snapshot the spoiler-free share card now (Daily.record has run, so the
     // streak is current) and reveal the Share button for this game over only.
     dailyShareText = buildDailyShareText();
@@ -2386,6 +2426,7 @@ function endGame() {
   showOverlay("Game Over", `You scored ${score.toLocaleString()} across ${level} level(s).`, "Play again");
   showRunStats();                 // this run's summary, shown with the table / name entry
   renderGameOverReplay();         // how it ended: the final board snapshot
+  renderRunRecapSparkline();      // the shape of the run: score over time
   showComboTag("endless");        // best-chain goal for this mode
   showBadges();                   // achievements earned / still to unlock
   if (Scores.qualifies(score)) {
@@ -2450,6 +2491,7 @@ function loop(time = 0) {
       // points too (merge/row crossings are caught at the lock). One-shot.
       checkHighScorePass();
       checkScoreBadges();   // soft-drop points can cross a score-milestone badge too
+      sampleRunScore(time); // record the score curve for the game-over recap sparkline
     }
   }
   draw();
@@ -2555,6 +2597,84 @@ function renderGameOverReplay() {
   // the final board with no floating piece, which is the honest end state.
   renderBoardSnapshot(goctx, goCanvas, goSnapBoard || board, goSnapPiece);
   if (el.gameoverBoard) el.gameoverBoard.classList.remove("hidden");
+}
+
+// Logical (CSS-pixel) size of the run-recap sparkline; the backing buffer is
+// sized to this x devicePixelRatio so the line stays crisp.
+const SPARK_W = 240, SPARK_H = 60;
+const SPARK_LINE = "#22d3ee";   // cyan — the "data" hue (matches the high-score ticker)
+
+// Game-over run-recap sparkline: a tiny score-over-time line chart on the
+// game-over box, so a player sees the SHAPE of their run — a steady climb vs a
+// late cascade spike. Draws from the run-scoped `stats.scoreSamples` captured
+// during play (see sampleRunScore); READ-ONLY wrt game state. Reveals its wrapper
+// after painting; showOverlay hides it for the start / pause / next game over. If
+// there isn't enough of a run to chart (one point, or a zero-time / zero-score
+// top-out) the panel stays hidden rather than drawing a meaningless flat line.
+function renderRunRecapSparkline() {
+  if (!spctx || !sparkCanvas || !stats) return;
+  const hide = () => { if (el.overlaySparkline) el.overlaySparkline.classList.add("hidden"); };
+  const pts = stats.scoreSamples;
+  const tMax = pts.length ? pts[pts.length - 1].t : 0;
+  let sMax = 0;
+  for (const p of pts) if (p.s > sMax) sMax = p.s;
+  if (pts.length < 2 || tMax <= 0 || sMax <= 0) { hide(); return; }
+
+  const dpr = window.devicePixelRatio || 1;
+  const bw = Math.round(SPARK_W * dpr), bh = Math.round(SPARK_H * dpr);
+  if (sparkCanvas.width !== bw || sparkCanvas.height !== bh) {
+    sparkCanvas.width = bw;
+    sparkCanvas.height = bh;
+  }
+  spctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  spctx.clearRect(0, 0, SPARK_W, SPARK_H);
+
+  const padX = 4, padTop = 5, padBot = 5;
+  const plotW = SPARK_W - padX * 2, plotH = SPARK_H - padTop - padBot;
+  const baseY = padTop + plotH;
+  const xOf = (t) => padX + (t / tMax) * plotW;
+  const yOf = (s) => padTop + plotH - (s / sMax) * plotH;
+
+  // Baseline.
+  spctx.strokeStyle = "rgba(255,255,255,0.12)";
+  spctx.lineWidth = 1;
+  spctx.beginPath();
+  spctx.moveTo(padX, baseY + 0.5);
+  spctx.lineTo(SPARK_W - padX, baseY + 0.5);
+  spctx.stroke();
+
+  // Area fill under the curve.
+  spctx.beginPath();
+  spctx.moveTo(xOf(pts[0].t), baseY);
+  for (const p of pts) spctx.lineTo(xOf(p.t), yOf(p.s));
+  spctx.lineTo(xOf(pts[pts.length - 1].t), baseY);
+  spctx.closePath();
+  const grad = spctx.createLinearGradient(0, padTop, 0, baseY);
+  grad.addColorStop(0, "rgba(34,211,238,0.30)");
+  grad.addColorStop(1, "rgba(34,211,238,0.02)");
+  spctx.fillStyle = grad;
+  spctx.fill();
+
+  // The score line.
+  spctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const x = xOf(pts[i].t), y = yOf(pts[i].s);
+    if (i === 0) spctx.moveTo(x, y); else spctx.lineTo(x, y);
+  }
+  spctx.strokeStyle = SPARK_LINE;
+  spctx.lineWidth = 2;
+  spctx.lineJoin = "round";
+  spctx.lineCap = "round";
+  spctx.stroke();
+
+  // A dot at the finishing score.
+  const last = pts[pts.length - 1];
+  spctx.fillStyle = SPARK_LINE;
+  spctx.beginPath();
+  spctx.arc(xOf(last.t), yOf(last.s), 2.6, 0, Math.PI * 2);
+  spctx.fill();
+
+  if (el.overlaySparkline) el.overlaySparkline.classList.remove("hidden");
 }
 
 function togglePause() {
