@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Atlas Drop — a geography merge puzzle</title>
+  <title>Atlas Drop</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -33,6 +33,7 @@
       <div class="panel preview preview-hold">
         <span class="label">Hold</span>
         <canvas id="hold" width="104" height="104" role="img" aria-label="Held piece"></canvas>
+        <div id="coach-hold" class="coachmark hidden" role="status"><span class="cm-key">Press <b>C</b></span><span class="cm-touch">Tap Hold</span> to stash a piece — swap it back anytime.</div>
       </div>
 
       <div class="controls">
@@ -54,13 +55,23 @@
     </aside>
 
     <div class="board-wrap">
-      <canvas id="board" width="408" height="612" role="img" aria-label="Atlas Drop map board"></canvas>
+      <canvas id="board" width="340" height="612" role="img" aria-label="Atlas Drop game board"></canvas>
       <div id="overlay" class="overlay hidden">
         <div class="overlay-box">
           <h2 id="overlay-title">Paused</h2>
           <p id="overlay-text"></p>
+          <div id="overlay-minimap" class="minimap hidden">
+            <canvas id="minimap-canvas" width="100" height="180" role="img" aria-label="Snapshot of the board where you paused"></canvas>
+            <span class="minimap-cap">Where you left off</span>
+          </div>
+          <div id="overlay-gameover" class="minimap hidden">
+            <canvas id="gameover-canvas" width="100" height="180" role="img" aria-label="Snapshot of the board when the game ended"></canvas>
+            <span class="minimap-cap">How it ended</span>
+          </div>
           <p id="overlay-daily" class="daily-tag hidden"></p>
+          <p id="overlay-combo" class="combo-tag hidden"></p>
           <div id="overlay-stats" class="runstats hidden" aria-live="polite"></div>
+          <div id="overlay-badges" class="badges-panel hidden" aria-live="polite"></div>
           <form id="overlay-nameform" class="name-form hidden" autocomplete="off">
             <label for="overlay-name">You made the top 10 — enter your name:</label>
             <div class="name-row">
@@ -71,8 +82,11 @@
           <div id="overlay-scores" class="scores hidden" aria-live="polite"></div>
           <div class="overlay-actions">
             <button id="overlay-btn" type="button">Restart</button>
+            <button id="overlay-share-btn" class="btn-ghost hidden" type="button">Share result</button>
             <button id="overlay-mode-btn" class="btn-ghost hidden" type="button">Daily</button>
+            <button id="overlay-mode-btn-2" class="btn-ghost hidden" type="button">Sprint</button>
             <button id="overlay-study-btn" class="btn-ghost open-study" type="button">Study</button>
+            <button id="overlay-settings-btn" class="btn-ghost open-settings" type="button" aria-label="Settings" title="Settings">⚙</button>
           </div>
         </div>
       </div>
@@ -88,6 +102,109 @@
           </header>
           <p id="study-hint" class="study-hint"></p>
           <div id="study-body" class="study-body browse"></div>
+        </div>
+      </div>
+
+      <div id="settings" class="settings-modal hidden" role="dialog" aria-modal="true" aria-label="Settings">
+        <div class="settings-panel">
+          <header class="settings-top">
+            <h2>Settings</h2>
+            <button id="settings-back" type="button">Back</button>
+          </header>
+          <div class="settings-body">
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Ghost piece</span>
+                <span class="set-desc">Outline showing where the piece will land.</span>
+              </div>
+              <button id="set-ghost" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Next-piece ghost</span>
+                <span class="set-desc">A fainter second outline showing where the next queued piece would land, so you can plan a move ahead.</span>
+              </div>
+              <button id="set-nextghost" class="toggle" type="button" role="switch" aria-checked="false">Off</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Merge hint</span>
+                <span class="set-desc">Glow the landing cells when a hard drop would complete a merge or continent clear.</span>
+              </div>
+              <button id="set-mergehint" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Grid lines</span>
+                <span class="set-desc">Faint lines between the board cells.</span>
+              </div>
+              <button id="set-grid" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Continent strip</span>
+                <span class="set-desc">Desktop only — a live count of each continent's country tiles on the board, so you can see which is near a clear.</span>
+              </div>
+              <button id="set-presence" class="toggle" type="button" role="switch" aria-checked="false">Off</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Colourblind markers</span>
+                <span class="set-desc">A fixed shape per continent (circle, triangle, square, diamond, cross, star) on each merged country tile and in the legend, so continents read without relying on colour.</span>
+              </div>
+              <button id="set-cbmarkers" class="toggle" type="button" role="switch" aria-checked="false">Off</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Board theme</span>
+                <span class="set-desc">Cosmetic board background and panel tint. Continent colours never change.</span>
+              </div>
+              <div class="segmented" id="set-theme" role="group" aria-label="Board theme">
+                <button type="button" data-theme="indigo" aria-pressed="true">Indigo</button>
+                <button type="button" data-theme="midnight" aria-pressed="false">Midnight</button>
+                <button type="button" data-theme="contrast" aria-pressed="false">Contrast</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">New-player hints</span>
+                <span class="set-desc">Show the one-time Hold and Next tips on your first game.</span>
+              </div>
+              <button id="set-hints" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Type accents</span>
+                <span class="set-desc">A faint per-shape colour mark under each Hold / Next piece, so the upcoming shapes read at a glance.</span>
+              </div>
+              <button id="set-typetint" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Level-up effects</span>
+                <span class="set-desc">A LEVEL banner, a board-edge flash and a short chime each time you reach a new level.</span>
+              </div>
+              <button id="set-levelfx" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Resume countdown</span>
+                <span class="set-desc">A "3 · 2 · 1" count over a frozen board when you unpause, so resuming isn't a jarring drop into live play.</span>
+              </div>
+              <button id="set-resume" class="toggle" type="button" role="switch" aria-checked="true">On</button>
+            </div>
+            <div class="set-row">
+              <div class="set-text">
+                <span class="set-name">Starting level</span>
+                <span class="set-desc">Endless only — begin faster (1–10). Applies to your next game. Daily always starts at 1.</span>
+              </div>
+              <div class="stepper" role="group" aria-label="Starting level">
+                <button id="set-level-dec" type="button" aria-label="Lower starting level">−</button>
+                <b id="set-level-val" aria-live="polite">1</b>
+                <button id="set-level-inc" type="button" aria-label="Raise starting level">+</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -111,20 +228,37 @@
     <aside class="side side-right">
       <div class="panel preview preview-next">
         <span class="label">Next</span>
-        <canvas id="next" width="104" height="204" role="img" aria-label="Next two pieces"></canvas>
+        <canvas id="next" width="104" height="204" role="img" aria-label="Next three pieces"></canvas>
+        <div id="coach-next" class="coachmark hidden" role="status">3 pieces ahead — plan your merges.</div>
       </div>
 
       <div class="legend">
         <span class="label">This game's countries</span>
         <div id="legend"></div>
       </div>
+
+      <!-- Continent presence strip (desktop only, opt-in via Settings). A live,
+           read-only count of each continent's country tiles on the board, so a
+           player can see at a glance which continent is near a ≥3 clear. Hidden
+           by default; populated by game.js renderPresenceStrip(). -->
+      <div id="presence" class="presence hidden" aria-live="polite" aria-label="Continents on the board">
+        <span class="label">Continents on the board</span>
+        <div id="presence-rows"></div>
+      </div>
     </aside>
   </main>
 
+  <script src="migrate.js"></script>
   <script src="music.js"></script>
   <script src="haptics.js"></script>
   <script src="scores.js"></script>
   <script src="daily.js"></script>
+  <script src="sprint.js"></script>
+  <script src="combo.js"></script>
+  <script src="badges.js"></script>
+  <script src="themes.js"></script>
+  <script src="settings.js"></script>
+  <script src="coachmarks.js"></script>
   <script src="game.js"></script>
   <script src="study.js"></script>
 </body>

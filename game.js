@@ -1,8 +1,7 @@
 "use strict";
 
 /* =========================================================================
-   Atlas Drop — a geography merge puzzle: falling districts are cities that
-   merge into countries, and countries into continents.
+   Atlas Drop — Tetris where the blocks are cities.
    Vanilla JS, no build step, no network. Keyboard-first desktop play.
    ========================================================================= */
 
@@ -46,6 +45,13 @@ const WORLD_TOUR_ROWS = 3;       // rows at once that earn the WORLD TOUR! callo
 const CHALLENGE_WINDOW = 8;         // recent generated pieces considered
 const CHALLENGE_RECENT_WEIGHT = 2;  // weight added per same-country piece in the window
 
+// Sprint mode: reach this score as fast as possible. A race against the clock —
+// the on-board timer counts active play time (paused/backgrounded time excluded,
+// same clock the stats panel uses) and the best finish time is kept in its own
+// localStorage record (see sprint.js). Like the Daily, a Sprint always starts at
+// level 1 (ignoring the endless Starting-level setting) so times stay comparable.
+const SPRINT_GOAL = 10000;          // points to reach to clear a Sprint
+
 // Touch-play gesture tuning (mobile only). Desktop keyboard play never reads
 // these — the handlers that use them simply don't fire without touch events.
 const TAP_MAX_DIST = 14;        // px of finger travel still counted as a tap -> rotate
@@ -81,6 +87,8 @@ const FX = {
   floatMs: 950,       // "+1000" score label rising from its focal cell
   bannerMs: 1100,     // "×4 CHAIN" cascade banner near the top of the board
   floatStaggerMs: 120, // delay between successive cascade callouts so they chain
+  edgeMs: 650,        // glowing board-edge flash on a level-up
+  impactMs: 420,      // hard-drop slam: bottom-edge flash + shock line + dust
 };
 
 // Callout colours — kept bright and legible against the dark board.
@@ -89,7 +97,21 @@ const CALLOUT = {
   continent: "#fcd34d",   // gold, matches the country border / accent family
   tour: "#fcd34d",
   chain: "#fb923c",       // hot orange — the cascade banner
+  record: "#a3e635",      // lime — the "new best chain" achievement banner
+  highscore: "#22d3ee",   // cyan — the endless "new high score!" banner + ticker
+  badge: "#e879f9",       // fuchsia — the "badge unlocked!" achievement banner
+  level: "#a78bfa",       // violet — the "LEVEL N" level-up banner + edge flash
+  resume: "#a78bfa",      // violet — the "3 · 2 · 1" resume countdown digits
 };
+
+// Resume countdown (Settings › Resume countdown, default on). On unpause the
+// board stays frozen while a big "3 · 2 · 1" count ticks over it, then play
+// resumes — so a player coming back from a break isn't dropped straight into
+// live gravity. The countdown is treated as paused time for the stats clock
+// (loop() pins the play-segment start to now each frame while it runs), so it
+// never inflates the run time or the Sprint timer.
+const RESUME_STEP_MS = 600;   // how long each number (3, 2, 1) is shown
+const RESUME_STEPS = 3;       // 3 · 2 · 1
 
 /* --------------------------- Game dataset ----------------------------- */
 // 43 countries across 6 continents. Each country colour is shaded within
@@ -216,10 +238,78 @@ const SHAPES = {
 };
 const SHAPE_KEYS = Object.keys(SHAPES);
 
+// A faint, fixed accent colour per tetromino TYPE, drawn as a thin underline
+// under each piece in the Hold / Next previews (Settings › Type accents). These
+// follow the familiar guideline tetromino hues so a player can scan the upcoming
+// shapes at a glance even when two pieces happen to share a similar country
+// colour. Purely cosmetic: the city cells keep their country colour; this is a
+// small secondary mark kept well clear of the cells so it never competes with
+// the continent hues that do the real gameplay colour work.
+const TYPE_ACCENT = {
+  I: "#22d3ee", // cyan
+  O: "#eab308", // amber
+  T: "#a855f7", // purple
+  S: "#22c55e", // green
+  Z: "#ef4444", // red
+  J: "#3b82f6", // blue
+  L: "#f97316", // orange
+};
+
+// Colourblind continent markers (Settings › Colourblind markers, default off).
+// The game leans on continent HUE to do the colour work, which is hard for
+// colourblind players (Europe's blues vs South America's teals, Asia's reds vs
+// Africa's golds). This gives each of the six continents one fixed, simple SHAPE
+// — drawn with canvas / SVG primitives, never an emoji or font glyph (those
+// render inconsistently across platforms) — so continents are distinguishable
+// without relying on colour alone. The mark is drawn in the corner of each merged
+// COUNTRY tile (city tiles already carry a readable code, so they need none) and
+// mirrored beside the legend rows and the continent presence strip.
+const CONTINENT_MARKER = {
+  europe:   "circle",
+  asia:     "triangle",
+  namerica: "square",
+  samerica: "diamond",
+  africa:   "cross",
+  oceania:  "star",
+};
+
+// Vertices of a continent marker's shape as [x, y] pairs around (cx, cy) with
+// the given radius, or null for the round / square shapes (each renderer draws
+// those with its own primitive). Shared by the canvas tiles and the SVG legend /
+// presence markers, so the six shapes stay identical wherever they appear.
+function markerPoints(shape, cx, cy, rad) {
+  if (shape === "triangle") {
+    return [[cx, cy - rad], [cx + rad * 0.92, cy + rad * 0.72], [cx - rad * 0.92, cy + rad * 0.72]];
+  }
+  if (shape === "diamond") {
+    return [[cx, cy - rad], [cx + rad, cy], [cx, cy + rad], [cx - rad, cy]];
+  }
+  if (shape === "cross") {
+    const t = rad * 0.4;   // half-thickness of the plus arms
+    return [
+      [cx - t, cy - rad], [cx + t, cy - rad], [cx + t, cy - t], [cx + rad, cy - t],
+      [cx + rad, cy + t], [cx + t, cy + t], [cx + t, cy + rad], [cx - t, cy + rad],
+      [cx - t, cy + t], [cx - rad, cy + t], [cx - rad, cy - t], [cx - t, cy - t],
+    ];
+  }
+  if (shape === "star") {
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const ang = -Math.PI / 2 + i * Math.PI / 5;
+      const rr = i % 2 === 0 ? rad : rad * 0.45;
+      pts.push([cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr]);
+    }
+    return pts;
+  }
+  return null;   // circle / square
+}
+
 /* ------------------------------ State --------------------------------- */
 let board;            // ROWS x COLS, each cell null or a tile object
 let current;          // active falling piece
 let queue;            // upcoming pieces (length QUEUE_SIZE); queue[0] spawns next
+let bag;              // 7-bag randomizer: the shuffled tetromino types left to
+                      // deal before a fresh bag is drawn (see pickType/refillBag).
 let hold;             // piece stashed in the hold slot (null until first hold)
 let holdUsed;         // true once the slot was used this piece — one swap per lock
 let score, lines, level, events;
@@ -228,10 +318,38 @@ let dropCounter, lastTime, dropInterval;
 let effects = [];     // transient visual-only overlays (see FX)
 let challenge = false; // true during a Daily Challenge run (date-seeded stream)
 let challengeSeq;      // countries generated so far this daily run (stream-weighting)
+let sprint = false;    // true during a Sprint run (race to SPRINT_GOAL); endless RNG
+let sprintWon = false; // true once a Sprint run has reached the goal (a win, not a top-out)
 let stats;            // run-scoped tallies for the end-of-game stats panel (see
                       // newStats). Pure read-only side-counters: they never touch
                       // the board, score, events, or level — only the summary shown
                       // on the game-over overlay reads them.
+let comboBest;        // best cascade chain to beat this run — seeded at newGame
+                      // from Combo.best(currentMode()) and bumped (with a banner +
+                      // a persisted record) the moment a resolve sets a new record.
+let bestScoreToBeat;  // endless only: the stored #1 score to chase this run (0 if
+                      // none). The on-board ticker shows it; a one-shot banner fires
+                      // the moment the live score passes it. Seeded at newGame; this
+                      // only READS Scores — the table is written at game over as before.
+let highScorePassed;  // endless: has this run's live score passed bestScoreToBeat yet?
+let levelShown;       // highest level a level-up celebration has already fired for
+                      // this run. Seeded in newGame to the starting level so a
+                      // Settings starting level never fires a 1->N banner at boot;
+                      // a resolve that pushes `level` above it fires the one-shot
+                      // LEVEL banner + edge flash + cue, then bumps this to match.
+let lastContinentHint = false; // merge hint: was a continent-clear opportunity glowing
+                      // last frame? Drives a one-shot audio cue on the no->yes edge.
+let goSnapBoard = null; // board captured at top-out (endGame), for the game-over
+let goSnapPiece = null; // replay. goSnapPiece is the piece that could NOT be placed
+                      // (set where gameOver is raised): the unplaceable spawn/hold
+                      // piece, or null when the board itself overflowed (classic
+                      // top-out) or a Sprint was won — then only the board is shown.
+                      // References, not copies: newGame reassigns `board`/`current`
+                      // to fresh objects, so these keep the final state.
+let resumeMs = 0;     // ms left on the resume countdown (0 = not counting). Set
+                      // in togglePause when unpausing (if the setting is on);
+                      // ticked down in loop(), which freezes gravity and the play
+                      // clock while it is > 0; drawn as a big centred number.
 
 const boardCanvas = document.getElementById("board");
 const bctx = boardCanvas.getContext("2d");
@@ -239,6 +357,14 @@ const nextCanvas = document.getElementById("next");
 const nctx = nextCanvas.getContext("2d");
 const holdCanvas = document.getElementById("hold");
 const hctx = holdCanvas.getContext("2d");
+// Pause-screen minimap (see renderPauseMinimap) and the game-over board replay
+// (see renderGameOverReplay). Both draw a small board snapshot with the same
+// helpers. Either canvas may be absent if the DOM predates its feature, so every
+// use is null-guarded.
+const miniCanvas = document.getElementById("minimap-canvas");
+const mctx = miniCanvas ? miniCanvas.getContext("2d") : null;
+const goCanvas = document.getElementById("gameover-canvas");
+const goctx = goCanvas ? goCanvas.getContext("2d") : null;
 
 // Logical (CSS-pixel) sizes every draw call works in. The canvases' backing
 // buffers are resized to match their on-screen size x devicePixelRatio (see
@@ -246,6 +372,8 @@ const hctx = holdCanvas.getContext("2d");
 const BOARD_W = COLS * CELL, BOARD_H = ROWS * CELL;
 const HOLD_W = 104, HOLD_H = 104;
 const NEXT_W = 104, NEXT_H = 204;
+const MINI_CELL = 10;                                   // minimap cell size (logical px)
+const MINI_W = COLS * MINI_CELL, MINI_H = ROWS * MINI_CELL;  // 100 x 180, matches the CSS size
 
 function fitCanvas(canvas, ctx, w, h) {
   const rect = canvas.getBoundingClientRect();
@@ -275,18 +403,45 @@ const el = {
   overlayText: document.getElementById("overlay-text"),
   overlayBtn: document.getElementById("overlay-btn"),
   overlayModeBtn: document.getElementById("overlay-mode-btn"),
+  overlayModeBtn2: document.getElementById("overlay-mode-btn-2"),
   overlayDaily: document.getElementById("overlay-daily"),
   overlayNameForm: document.getElementById("overlay-nameform"),
   overlayNameInput: document.getElementById("overlay-name"),
   overlayScores: document.getElementById("overlay-scores"),
   overlayStats: document.getElementById("overlay-stats"),
+  overlayBadges: document.getElementById("overlay-badges"),
+  overlayCombo: document.getElementById("overlay-combo"),
+  overlayShareBtn: document.getElementById("overlay-share-btn"),
+  minimap: document.getElementById("overlay-minimap"),
+  gameoverBoard: document.getElementById("overlay-gameover"),
   modeTag: document.getElementById("mode-tag"),
+  presence: document.getElementById("presence"),
+  presenceRows: document.getElementById("presence-rows"),
+};
+
+// Where a shared Daily result card sends friends — the live game. It is only
+// ever written into clipboard text (never fetched), so play stays offline.
+const PLAY_URL = "https://nurstark.github.io/atlas-drop/";
+
+// Spoiler-free continent squares for the Daily share card. These approximate
+// each continent's hue with the nearest available emoji square (there is no
+// cyan square, so South America's teal borrows orange to stay distinct from
+// North America's green). They reveal only which continents a run leaned on —
+// never the board.
+const SHARE_SQUARE = {
+  europe: "🟦", asia: "🟥", namerica: "🟩",
+  samerica: "🟧", africa: "🟨", oceania: "🟪",
 };
 
 // A finished run awaiting a name on the game-over screen (null when none is
 // pending). Captured at game over so the saved entry uses the final score/level
 // even if the player opens Study or clicks around before naming it.
 let pendingRun = null;
+
+// The spoiler-free share card for the current Daily game over, snapshotted when
+// the overlay is shown so the Share button copies a stable string even if the
+// run's stats are later reset by starting a new game.
+let dailyShareText = "";
 
 /* ----------------------------- Helpers -------------------------------- */
 function rand(n) { return Math.floor(Math.random() * n); }
@@ -316,6 +471,63 @@ function newStats() {
 // codes never use this — they are cosmetic and stay on rand() (Math.random).
 function rngFloat() {
   return challenge ? Daily.rand() : Math.random();
+}
+
+// The mode the current run is being played in — the key under which per-mode
+// records (so far just the best cascade chain, see combo.js) are kept. The three
+// modes are mutually exclusive: Daily when `challenge`, Sprint when `sprint`,
+// else Endless.
+function currentMode() {
+  return challenge ? "daily" : (sprint ? "sprint" : "endless");
+}
+
+// The current #1 endless high score (0 if none yet). Read-only — Scores.load()
+// is a plain read of the persisted top-10 table; this never records anything.
+function endlessBestScore() {
+  const list = Scores.load();
+  return list.length ? list[0].score : 0;
+}
+
+// Endless best-score ticker: the moment the live score passes the stored #1,
+// fire a one-shot celebratory banner. Endless-only (Daily and Sprint keep their
+// own records); read-only — it only reads `score` and queues a cosmetic effect,
+// never touching the board, scoring, or the saved table. Safe to call from both
+// the loop (catches soft-drop points) and after a lock (catches merge/row points).
+function checkHighScorePass() {
+  if (highScorePassed) return;
+  if (currentMode() !== "endless") return;
+  if (!(bestScoreToBeat > 0)) return;
+  if (score <= bestScoreToBeat) return;
+  highScorePassed = true;
+  const size = 20;
+  addEffect({ kind: "banner", text: "👑 NEW HIGH SCORE!", color: CALLOUT.highscore,
+    size, dur: FX.bannerMs, delay: 60, cyBase: CELL * 6.3 });
+}
+
+// Unlock an achievement badge (see badges.js). Latches once-ever in its own
+// localStorage key; the first time a badge is earned, a celebratory on-board
+// banner flashes — stacked clear below every other banner (chain / best-chain /
+// high-score) via its own cyBase. Read-only wrt the board, score, events and
+// level: it only records the unlock and queues a cosmetic effect. Tolerant of a
+// headless/test context where the Badges module isn't present.
+function awardBadge(id) {
+  if (typeof Badges === "undefined") return;
+  const res = Badges.earn(id);
+  if (!res || !res.isNew) return;
+  const b = res.badge;
+  addEffect({ kind: "banner", text: `🏅 ${b.icon} ${b.name}`, color: CALLOUT.badge,
+    size: 19, dur: FX.bannerMs, delay: 360, cyBase: CELL * 8 });
+}
+
+// Score-milestone badges: 25k / 50k / 100k in a single run. Called from the same
+// two read-only chokepoints as checkHighScorePass (the loop, for soft-drop
+// points; and after a lock's resolve, for merge/row points), so a run that
+// crosses a threshold any way earns the badge. earn() latches, so re-checking
+// every frame is harmless. Applies in every mode. Read-only wrt game state.
+function checkScoreBadges() {
+  if (score >= 25000) awardBadge("score-25k");
+  if (score >= 50000) awardBadge("score-50k");
+  if (score >= 100000) awardBadge("score-100k");
 }
 
 // Queue a cosmetic overlay effect. Stamped with its own start time so several
@@ -418,10 +630,27 @@ function pickCountry() {
   return roster[roster.length - 1];
 }
 
-// The piece TYPE draw. Routed through rngFloat so a Daily Challenge draws it
-// from the day's seeded stream (identical for everyone); endless is random.
+// Refill the 7-bag: one copy of every tetromino type, shuffled. Fisher-Yates
+// through rngFloat (the same seeded stream pickCountry/dealRoster use), so a
+// Daily Challenge shuffles identically for everyone; endless/sprint use random.
+function refillBag() {
+  bag = SHAPE_KEYS.slice();
+  for (let i = bag.length - 1; i > 0; i--) {
+    const j = Math.floor(rngFloat() * (i + 1));
+    [bag[i], bag[j]] = [bag[j], bag[i]];
+  }
+}
+
+// The piece TYPE draw — a 7-bag randomizer: deal the 7 tetrominoes in a shuffled
+// order, one at a time, until the bag empties, then draw a fresh shuffled bag.
+// This caps the worst-case drought (never more than ~12 pieces between repeats of
+// a type) so Next-queue planning is reliable. The shuffle is routed through
+// rngFloat, so a Daily Challenge still produces the identical sequence for
+// everyone (deterministic); endless/sprint vary. Only TYPE uses the bag — COUNTRY
+// keeps its board-aware / challenge-stream weighting in pickCountry (unchanged).
 function pickType() {
-  return SHAPE_KEYS[Math.floor(rngFloat() * SHAPE_KEYS.length)];
+  if (!bag || bag.length === 0) refillBag();
+  return bag.shift();
 }
 
 // Build a piece of a given type and country at the spawn position, in spawn
@@ -511,8 +740,50 @@ function hardDrop() {
   }
   score += dist * SOFT_DROP_SCORE;
   Haptics.fire("harddrop");
+  if (dist > 0) hardDropImpact(dist);   // visual slam — overlay-only, read-only
   lockAndAdvance();
   dropCounter = 0;
+}
+
+// Overlay-only impact "juice" for a hard drop that actually fell (dist >= 1):
+// a brief bright flash along the piece's bottom edge, a thin shock line that
+// spreads outward from the landing span, and a few dust specks rising from it,
+// all scaled a little by how far the piece fell so a long slam feels heavier.
+// Reads only the resting piece and queues one effect — never touches board,
+// score, events or level (same discipline as the lock flash and merge rings).
+function hardDropImpact(dist) {
+  // "Feet": the lowest filled cell in each column of the piece — its bottom edge.
+  const shape = current.shape;
+  const h = shape.length, w = shape[0].length;
+  const feet = [];
+  for (let c = 0; c < w; c++) {
+    let footR = -1;
+    for (let r = 0; r < h; r++) if (shape[r][c]) footR = r;
+    if (footR < 0) continue;
+    const br = current.row + footR, bc = current.col + c;
+    if (br < 0) continue;                 // part of a near-top-out drop — skip it
+    feet.push([br, bc]);
+  }
+  if (!feet.length) return;
+  const cols = feet.map(([, c]) => c);
+  const minC = Math.min(...cols), maxC = Math.max(...cols);
+  const maxR = Math.max(...feet.map(([r]) => r));
+  const strength = Math.min(1, dist / 12);          // 0..1: tap -> full slam
+  const cx = ((minC + maxC) / 2 + 0.5) * CELL;
+  const impactY = (maxR + 1) * CELL;                // bottom edge of the lowest foot
+  const spanW = (maxC - minC + 1) * CELL;
+  // Precompute dust specks once so they stay put frame-to-frame (no per-frame jitter).
+  const puffs = [];
+  const n = 2 + Math.round(strength * 4);
+  for (let i = 0; i < n; i++) {
+    puffs.push({
+      dx: (Math.random() - 0.5) * (spanW + CELL),
+      rise: CELL * (0.6 + Math.random() * (0.6 + strength)),
+      r: CELL * (0.07 + Math.random() * 0.11),
+    });
+  }
+  addEffect({ kind: "impact", feet, cx, impactY, spanW, strength,
+    color: COUNTRIES[current.country].color, puffs, dur: FX.impactMs });
 }
 
 function lockPiece() {
@@ -523,7 +794,7 @@ function lockPiece() {
       if (!current.shape[r][c]) continue;
       const br = current.row + r;
       const bc = current.col + c;
-      if (br < 0) { gameOver = true; continue; }
+      if (br < 0) { gameOver = true; goSnapPiece = null; continue; }  // board overflowed: show the board, no floating piece
       board[br][bc] = {
         kind: "city",
         country: current.country,
@@ -548,10 +819,23 @@ function lockPiece() {
 function lockAndAdvance() {
   lockPiece();
   resolveBoard();
+  // Endless: a merge/continent/row that pushes the score past the stored #1
+  // fires the one-shot "new high score" banner (read-only; no table write).
+  checkHighScorePass();
+  checkScoreBadges();   // 25k / 50k / 100k milestone badges (read-only)
+  // Sprint: a lock whose scoring reached the goal is a win — checked before the
+  // next piece spawns, so crossing the goal beats the next piece failing to spawn.
+  // (Soft / hard-drop points are added before this runs, so they count too.) A
+  // piece that overflowed the top as it locked is already a top-out (lockPiece set
+  // gameOver) and stays a DNF — reaching the goal only wins from a clean lock.
+  if (sprint && !gameOver && score >= SPRINT_GOAL) { winSprint(); return; }
   current = shiftQueue();
   holdUsed = false;        // a fresh piece is in play — the hold slot reopens
-  if (collides(current)) {
+  // Guard on !gameOver so a lock that already overflowed (goSnapPiece = null)
+  // isn't overwritten here; the new piece is only the cause when it can't spawn.
+  if (!gameOver && collides(current)) {
     gameOver = true;
+    goSnapPiece = current;   // the new piece can't spawn — this is what topped out
   }
   updateHUD();
   drawQueue();
@@ -573,26 +857,30 @@ function holdPiece() {
   hold = stash;
   holdUsed = true;
   dropCounter = 0;
+  Coachmarks.dismiss();     // the player used Hold — the onboarding hint has done its job
   drawQueue();
   drawHold();
   // A swapped-in piece spawns at the top like any other; if it cannot fit, that
   // is a legitimate top-out.
   if (collides(current)) {
     gameOver = true;
+    goSnapPiece = current;   // the swapped-in piece can't fit — this topped out
     endGame();
   }
 }
 
 /* --------------------------- Board resolve ---------------------------- */
 // Column gravity: let every tile fall to the lowest empty cell in its column.
-function applyGravity() {
+// Operates on the board passed in (the live `board`, or a throwaway copy used by
+// the landing-hint look-ahead), so the same gravity rule serves both.
+function applyGravity(bd) {
   for (let c = 0; c < COLS; c++) {
     let write = ROWS - 1;
     for (let r = ROWS - 1; r >= 0; r--) {
-      if (board[r][c] !== null) {
+      if (bd[r][c] !== null) {
         if (r !== write) {
-          board[write][c] = board[r][c];
-          board[r][c] = null;
+          bd[write][c] = bd[r][c];
+          bd[r][c] = null;
         }
         write -= 1;
       }
@@ -600,14 +888,16 @@ function applyGravity() {
   }
 }
 
-// 4-connected flood fill, grouping by a key derived from each tile.
-function findGroups(matches, keyOf) {
+// 4-connected flood fill over `bd`, grouping by a key derived from each tile.
+// Takes the board explicitly so the merge/continent checks can run unchanged
+// against either the live board (resolveBoard) or a copy (the landing hint).
+function findGroups(bd, matches, keyOf) {
   const seen = emptyBoard();
   const groups = [];
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
-      if (seen[r][c] || !matches(board[r][c])) continue;
-      const key = keyOf(board[r][c]);
+      if (seen[r][c] || !matches(bd[r][c])) continue;
+      const key = keyOf(bd[r][c]);
       const stack = [[r, c]];
       const cells = [];
       seen[r][c] = true;
@@ -618,7 +908,7 @@ function findGroups(matches, keyOf) {
         for (const [nr, nc] of nbrs) {
           if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
           if (seen[nr][nc]) continue;
-          const t = board[nr][nc];
+          const t = bd[nr][nc];
           if (matches(t) && keyOf(t) === key) {
             seen[nr][nc] = true;
             stack.push([nr, nc]);
@@ -674,11 +964,12 @@ function resolveBoard() {
   let chainN = 0;            // scoring passes so far this resolve (the chain depth)
   const stagger = () => chainN * FX.floatStaggerMs; // chain callouts in sequence
   while (guard++ < 500) {
-    applyGravity();
+    applyGravity(board);
     const mult = Math.pow(2, pass);
 
     // Rule 2 — city merge: >=4 connected cities of one country -> country tile.
     const merges = findGroups(
+      board,
       (t) => t && t.kind === "city",
       (t) => t.country,
     ).filter((g) => g.cells.length >= MERGE_MIN);
@@ -714,6 +1005,7 @@ function resolveBoard() {
       }
       Music.cue("merge");
       Haptics.fire("merge");
+      awardBadge("first-merge");   // first city merge ever — latches once
       chainN += 1;
       setChain(chainN);
       pass += 1;
@@ -722,6 +1014,7 @@ function resolveBoard() {
 
     // Rule 3 — continent clear: >=3 connected country tiles of one continent.
     const continents = findGroups(
+      board,
       (t) => t && t.kind === "country",
       (t) => t.continent,
     ).filter((g) => g.cells.length >= CONTINENT_MIN);
@@ -748,6 +1041,7 @@ function resolveBoard() {
       score += CONTINENT_SCORE * tiles * mult;
       Music.cue("continent");
       Haptics.fire("continent");
+      awardBadge("first-continent");   // first continent clear ever — latches once
       chainN += 1;
       setChain(chainN);
       pass += 1;
@@ -791,9 +1085,44 @@ function resolveBoard() {
   // Run-stats: remember this run's deepest cascade (scoring passes in one resolve).
   if (stats && chainN > stats.deepestChain) stats.deepestChain = chainN;
 
+  // Badge: a ×5 (or deeper) cascade chain in a single drop.
+  if (chainN >= 5) awardBadge("chain-5");
+
+  // Best-chain goal: a real chain (2+ passes) that beats the stored record for
+  // this mode earns a celebratory banner and is persisted at once (a deep chain
+  // is an achievement whatever the final score). `comboBest` tracks the record to
+  // beat, so this only ever fires on a genuinely new best — at most a handful of
+  // times a run — never every chain. Overlay-only: the banner is a cosmetic
+  // effect and Combo.record touches only its own localStorage key, never play.
+  if (chainN >= 2 && typeof comboBest === "number" && chainN > comboBest) {
+    comboBest = chainN;
+    Combo.record(currentMode(), chainN);
+    const size = Math.min(30, 18 + chainN * 2);
+    addEffect({ kind: "banner", text: `🏆 BEST CHAIN ×${chainN}`, color: CALLOUT.record,
+      size, dur: FX.bannerMs, delay: 260, cyBase: CELL * 4.6 });
+  }
+
   level = 1 + Math.floor(events / EVENTS_PER_LEVEL);
   dropInterval = Math.max(MIN_DROP_MS, BASE_DROP_MS - (level - 1) * DROP_STEP_MS);
   Music.setLevel(level);
+
+  // Level-up celebration: a genuine in-run level increase earns a one-shot
+  // LEVEL banner, a brief glowing board-edge flash, and a short rising chime.
+  // `levelShown` (seeded to the starting level in newGame) debounces it to the
+  // change edge — it never repeats within a level, and an endless Starting-level
+  // setting never fires a boot-time 1->N banner. If a single big cascade jumps
+  // several levels, one LEVEL banner shows the new level. The level number is
+  // always bumped (even with the FX off) so switching the toggle on mid-run never
+  // replays a backlog. Overlay/audio-only — read-only wrt board/score/events/level.
+  if (level > levelShown) {
+    levelShown = level;
+    if (typeof Settings === "undefined" || Settings.levelFx()) {
+      addEffect({ kind: "banner", text: `LEVEL ${level}`, color: CALLOUT.level,
+        size: 24, dur: FX.bannerMs, delay: 220, cyBase: CELL * 9.7 });
+      addEffect({ kind: "edge", color: CALLOUT.level, dur: FX.edgeMs });
+      Music.cue("levelup");
+    }
+  }
 }
 
 /* ------------------------------ Render -------------------------------- */
@@ -805,6 +1134,71 @@ function roundedPath(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+// Draw a continent's colourblind marker into the top-left corner of a tile at
+// (px, py). A dark backing chip guarantees the near-white shape reads over the
+// flag and over any country colour. Overlay-only: it draws, nothing else.
+function drawContinentMarker(ctx, px, py, size, continent) {
+  const shape = CONTINENT_MARKER[continent];
+  if (!shape) return;
+  const rad = size * 0.15;
+  const cx = px + size * 0.26, cy = py + size * 0.26;
+  ctx.save();
+  // Backing chip for contrast.
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad * 1.55, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(10,14,32,0.72)";
+  ctx.fill();
+  // The shape itself.
+  ctx.beginPath();
+  const pts = markerPoints(shape, cx, cy, rad);
+  if (!pts) {
+    if (shape === "circle") ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    else ctx.rect(cx - rad, cy - rad, rad * 2, rad * 2);   // square
+  } else {
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.96)";
+  ctx.fill();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(0,0,0,0.6)";
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Build an inline SVG of a continent's marker shape for the legend row and the
+// presence strip — the same six shapes the board tiles draw, in vanilla SVG
+// primitives (no emoji / font glyph) so they render identically everywhere.
+// Returns an <svg> element, or null for an unknown continent / headless context.
+function continentMarkerSVG(continent, cls) {
+  const shape = CONTINENT_MARKER[continent];
+  if (!shape || typeof document === "undefined") return null;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const pts = markerPoints(shape, 10, 10, 8);
+  let node;
+  if (!pts) {
+    if (shape === "circle") {
+      node = document.createElementNS(NS, "circle");
+      node.setAttribute("cx", "10"); node.setAttribute("cy", "10"); node.setAttribute("r", "8");
+    } else {
+      node = document.createElementNS(NS, "rect");
+      node.setAttribute("x", "2"); node.setAttribute("y", "2");
+      node.setAttribute("width", "16"); node.setAttribute("height", "16");
+      node.setAttribute("rx", "1.5");
+    }
+  } else {
+    node = document.createElementNS(NS, "polygon");
+    node.setAttribute("points", pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+  }
+  svg.appendChild(node);
+  return svg;
 }
 
 function drawTile(ctx, px, py, size, tile, alpha) {
@@ -835,6 +1229,12 @@ function drawTile(ctx, px, py, size, tile, alpha) {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(tile.flag, px + size / 2, py + size / 2 + 1);
+    // Colourblind continent marker (Settings › Colourblind markers, default off):
+    // a fixed per-continent shape in the corner so the continent reads without
+    // relying on hue. Only on merged country tiles; read-only, cosmetic.
+    if (tile.continent && typeof Settings !== "undefined" && Settings.cbMarkers()) {
+      drawContinentMarker(ctx, px, py, size, tile.continent);
+    }
   } else {
     roundedPath(ctx, x, y, s, s, 4);
     ctx.fillStyle = tile.color;
@@ -863,55 +1263,193 @@ function drawGrid() {
   bg.addColorStop(1, COLORS.boardBottom);
   bctx.fillStyle = bg;
   bctx.fillRect(0, 0, BOARD_W, BOARD_H);
-  bctx.fillStyle = COLORS.sea;
-  bctx.fillRect(0, 0, BOARD_W, BOARD_H);
-  bctx.strokeStyle = COLORS.grid;
-  bctx.lineWidth = 1;
-  for (let c = 1; c < COLS; c++) {
-    bctx.beginPath();
-    bctx.moveTo(c * CELL + 0.5, 0);
-    bctx.lineTo(c * CELL + 0.5, ROWS * CELL);
-    bctx.stroke();
+  // Grid lines are optional (Settings › Grid lines); the background gradient
+  // always draws. Drawing them is read-only — toggling changes only the view.
+  if (Settings.grid()) {
+    bctx.strokeStyle = COLORS.grid;
+    bctx.lineWidth = 1;
+    for (let c = 1; c < COLS; c++) {
+      bctx.beginPath();
+      bctx.moveTo(c * CELL + 0.5, 0);
+      bctx.lineTo(c * CELL + 0.5, ROWS * CELL);
+      bctx.stroke();
+    }
+    for (let r = 1; r < ROWS; r++) {
+      bctx.beginPath();
+      bctx.moveTo(0, r * CELL + 0.5);
+      bctx.lineTo(COLS * CELL, r * CELL + 0.5);
+      bctx.stroke();
+    }
   }
-  for (let r = 1; r < ROWS; r++) {
-    bctx.beginPath();
-    bctx.moveTo(0, r * CELL + 0.5);
-    bctx.lineTo(COLS * CELL, r * CELL + 0.5);
-    bctx.stroke();
-  }
-  // Graticule: gently curved meridians + straight parallels.
-  bctx.save();
-  bctx.strokeStyle = COLORS.graticule;
-  bctx.lineWidth = 1.2;
-  for (let c = 3; c < COLS; c += 3) {
-    const x = c * CELL;
-    const bend = (x - BOARD_W / 2) * 0.08;
-    bctx.beginPath();
-    bctx.moveTo(x, 0);
-    bctx.quadraticCurveTo(x + bend, BOARD_H / 2, x, BOARD_H);
-    bctx.stroke();
-  }
-  for (let r = 3; r < ROWS; r += 3) {
-    if (r === ROWS / 2) continue;
-    bctx.beginPath();
-    bctx.moveTo(0, r * CELL);
-    bctx.lineTo(BOARD_W, r * CELL);
-    bctx.stroke();
-  }
-  bctx.strokeStyle = COLORS.equator;
-  bctx.setLineDash([8, 6]);
-  bctx.lineWidth = 1.5;
-  bctx.beginPath();
-  bctx.moveTo(0, (ROWS / 2) * CELL);
-  bctx.lineTo(BOARD_W, (ROWS / 2) * CELL);
-  bctx.stroke();
-  bctx.restore();
 }
+
+// Copy the active board theme's canvas palette (Settings › Board theme) into
+// COLORS and repaint the pieces that aren't redrawn every frame. The board
+// itself updates on the next loop() frame, since drawGrid reads COLORS live.
+// Cosmetic only — the continent / country colours are never touched, so no
+// rule, score, tile meaning, or legend changes. Exposed on window so themes.js
+// can trigger it the instant the player switches theme.
+function applyThemePalette() {
+  if (typeof Themes === "undefined") return;
+  const p = Themes.palette();
+  COLORS.boardTop = p.boardTop;
+  COLORS.boardBottom = p.boardBottom;
+  COLORS.previewBg = p.previewBg;
+  COLORS.grid = p.grid;
+  COLORS.gridEdge = p.gridEdge;
+  // Repaint the on-demand canvases so a mid-game switch shows immediately, even
+  // on the start / pause screens where the game loop isn't advancing play. At
+  // first-load (before newGame) `queue` is undefined and newGame will paint the
+  // previews itself, so we only repaint once the game has a live queue.
+  if (queue) {
+    drawQueue();
+    drawHold();
+  }
+  if (el.minimap && !el.minimap.classList.contains("hidden")) renderPauseMinimap();
+}
+window.applyThemePalette = applyThemePalette;
 
 function landingOffset() {
   let off = 0;
   while (!collides(current, off + 1, 0)) off += 1;
   return off;
+}
+
+// Landing-hint look-ahead (Settings › Merge hint). Purely a read: it answers
+// "if the player hard-dropped RIGHT NOW, would this piece complete a >=4 city
+// merge — and would that cascade into a continent clear?" by dropping a COPY of
+// the board and running the very same findGroups / applyGravity checks
+// resolveBoard uses. It never touches the real board, score, events, effects or
+// stats. Returns null when the drop would trigger nothing, otherwise the piece's
+// landing cells to glow and the hue to glow them: the continent's hue (stronger
+// signal) if the merge would cascade into a continent clear, else the country's
+// own colour. Because the board is always stable before a new piece locks, any
+// group this finds on the copy is one the current drop would newly create.
+function mergeHintCells() {
+  if (!current) return null;
+  const g = ghostRow();
+
+  // Copy the settled board one level deep (cells are replaced, never mutated)
+  // and drop the current piece onto the copy at its landing row.
+  const sim = board.map((row) => row.slice());
+  const landing = [];
+  for (let r = 0; r < current.shape.length; r++) {
+    for (let c = 0; c < current.shape[r].length; c++) {
+      if (!current.shape[r][c]) continue;
+      const br = current.row + r + g;
+      const bc = current.col + c;
+      if (br < 0) return null;        // piece still clears the top — no hint yet
+      landing.push([br, bc]);
+      sim[br][bc] = {
+        kind: "city",
+        country: current.country,
+        continent: COUNTRIES[current.country].continent,
+      };
+    }
+  }
+
+  // Mirror resolveBoard's merge -> continent cascade on the copy, side-effect
+  // free: collapse any >=4 city group into a country tile (lowest-leftmost cell,
+  // same rule as resolveBoard), re-settle, then look for a >=3 continent group.
+  // We only need to know WHETHER a merge happened and WHETHER it reaches a
+  // continent clear, so we stop as soon as neither fires.
+  let sawMerge = false, contHue = null, guard = 0;
+  while (guard++ < 500) {
+    applyGravity(sim);
+    const merges = findGroups(sim, (t) => t && t.kind === "city", (t) => t.country)
+      .filter((grp) => grp.cells.length >= MERGE_MIN);
+    if (merges.length) {
+      sawMerge = true;
+      for (const grp of merges) {
+        let target = grp.cells[0];
+        for (const [r, c] of grp.cells) {
+          if (r > target[0] || (r === target[0] && c < target[1])) target = [r, c];
+        }
+        for (const [r, c] of grp.cells) sim[r][c] = null;
+        sim[target[0]][target[1]] = {
+          kind: "country",
+          country: grp.key,
+          continent: COUNTRIES[grp.key].continent,
+        };
+      }
+      continue;
+    }
+    const continents = findGroups(sim, (t) => t && t.kind === "country", (t) => t.continent)
+      .filter((grp) => grp.cells.length >= CONTINENT_MIN);
+    if (continents.length) {
+      const def = CONTINENTS[continents[0].key];
+      contHue = def ? def.swatch : COLORS.countryBorder;
+      for (const grp of continents) for (const [r, c] of grp.cells) sim[r][c] = null;
+      continue;
+    }
+    break;   // stable — row clears don't light the merge hint
+  }
+
+  if (!sawMerge && !contHue) return null;
+  return {
+    cells: landing,
+    color: contHue || COUNTRIES[current.country].color,
+    continent: !!contHue,
+  };
+}
+
+// Next-piece landing ghost (Settings › Next-piece ghost, default OFF). A very
+// faint second ghost showing where the NEXT queued piece (queue[0]) would land
+// if it were hard-dropped straight down into the CURRENT settled board, at its
+// spawn column and orientation. Purely a read: it drops a throwaway probe (never
+// the real queued piece, never the board) and reuses the same collides() the
+// active ghost uses, so it can't touch the board, score, events or level.
+// Returns null when there's nothing useful to show — no queue yet, the spawn
+// cells are already blocked, the probe still clears the top, or the landing
+// cells would overlap the active piece's current cells (which would read as one
+// confusing blob). Drawn weaker than the active ghost so the two never merge.
+function nextGhostCells() {
+  const piece = queue && queue[0];
+  if (!piece || !current) return null;
+  // Probe at the queued piece's spawn position; collides() reads row/col/shape.
+  const probe = { row: 0, col: piece.col, shape: piece.shape };
+  if (collides(probe, 0, 0)) return null;        // spawn cells already filled
+  let off = 0;
+  while (!collides(probe, off + 1, 0)) off += 1;
+  // Cells the active piece occupies right now — skip the hint on any overlap.
+  const occupied = new Set();
+  for (let r = 0; r < current.shape.length; r++) {
+    for (let c = 0; c < current.shape[r].length; c++) {
+      if (current.shape[r][c]) occupied.add(`${current.row + r}:${current.col + c}`);
+    }
+  }
+  const cells = [];
+  for (let r = 0; r < piece.shape.length; r++) {
+    for (let c = 0; c < piece.shape[r].length; c++) {
+      if (!piece.shape[r][c]) continue;
+      const br = probe.row + r + off;
+      const bc = probe.col + c;
+      if (br < 0) return null;                    // probe still clears the top
+      if (occupied.has(`${br}:${bc}`)) return null;  // overlaps the active piece
+      cells.push([br, bc]);
+    }
+  }
+  return { cells, color: COUNTRIES[piece.country].color };
+}
+
+// Draw the next-piece landing ghost: a thin, fine-dashed, low-alpha outline in
+// the next piece's country colour, inset further and far weaker than the active
+// ghost so it reads as a secondary, plan-ahead hint and never as the live piece.
+function drawNextGhost(ng) {
+  bctx.save();
+  bctx.lineWidth = 1.5;
+  bctx.setLineDash([3, 4]);
+  bctx.strokeStyle = ng.color;
+  bctx.fillStyle = ng.color;
+  for (const [r, c] of ng.cells) {
+    if (r < 0) continue;
+    roundedPath(bctx, c * CELL + 4, r * CELL + 4, CELL - 8, CELL - 8, 3);
+    bctx.globalAlpha = 0.13;
+    bctx.fill();
+    bctx.globalAlpha = 0.34;
+    bctx.stroke();
+  }
+  bctx.restore();
 }
 
 // Overlay-only effects (flashes, expanding rings, row sweeps). Rendered on top
@@ -948,6 +1486,48 @@ function drawEffects(now) {
       bctx.globalAlpha = (1 - p) * 0.9;
       bctx.fillStyle = "#ffffff";
       for (const r of fx.rows) bctx.fillRect(0, r * CELL, COLS * CELL, CELL);
+    } else if (fx.kind === "edge") {
+      // Glowing inset border pulse on a level-up — expands slightly and fades.
+      const ease = 1 - Math.pow(1 - p, 2);
+      const inset = 3 + ease * 5;
+      bctx.globalAlpha = (1 - p) * 0.9;
+      bctx.strokeStyle = fx.color || "#ffffff";
+      bctx.lineWidth = 6;
+      bctx.shadowColor = fx.color || "#ffffff";
+      bctx.shadowBlur = 22 * (1 - p);
+      roundedPath(bctx, inset, inset, BOARD_W - inset * 2, BOARD_H - inset * 2, 9);
+      bctx.stroke();
+    } else if (fx.kind === "impact") {
+      // Hard-drop slam: a bright bar flashes along each foot cell's bottom edge,
+      // a thin line spreads outward from the landing span, and dust rises.
+      const ease = 1 - Math.pow(1 - p, 2);        // easeOutQuad
+      const fade = 1 - p;
+      // 1. Bright flash along the bottom edge of each foot cell.
+      const barH = 2 + 3 * fx.strength;
+      bctx.globalAlpha = fade * (0.55 + 0.35 * fx.strength);
+      bctx.fillStyle = "#ffffff";
+      for (const [r, c] of fx.feet) {
+        bctx.fillRect(c * CELL + 1, (r + 1) * CELL - barH, CELL - 2, barH);
+      }
+      // 2. Expanding shock line at the landing row.
+      const reach = fx.spanW / 2 + ease * CELL * (1.5 + 3 * fx.strength);
+      bctx.globalAlpha = fade * 0.7;
+      bctx.lineWidth = Math.max(1.5, 2.5 * (1 - p));
+      bctx.strokeStyle = fx.color;
+      bctx.beginPath();
+      bctx.moveTo(fx.cx - reach, fx.impactY);
+      bctx.lineTo(fx.cx + reach, fx.impactY);
+      bctx.stroke();
+      // 3. Dust specks rising and fading from the impact point.
+      bctx.fillStyle = fx.color;
+      for (const puff of fx.puffs) {
+        bctx.globalAlpha = fade * 0.5;
+        bctx.beginPath();
+        bctx.arc(fx.cx + puff.dx * (0.4 + ease * 0.7),
+                 fx.impactY - puff.rise * ease,
+                 Math.max(0.5, puff.r * (1 - p * 0.5)), 0, Math.PI * 2);
+        bctx.fill();
+      }
     }
     bctx.restore();
   }
@@ -970,9 +1550,11 @@ function drawCallout(fx, p) {
   let cx, cy;
   if (fx.kind === "banner") {
     // Sit below the spawn rows so the banner doesn't cover a freshly spawned
-    // piece, then drift up a little as it fades.
+    // piece, then drift up a little as it fades. `cyBase` lets a second banner
+    // (the new-best-chain celebration) sit lower so the two never overlap.
     cx = (COLS * CELL) / 2;
-    cy = CELL * 2.7 - ease * CELL * 0.6;
+    const base = fx.cyBase != null ? fx.cyBase : CELL * 2.7;
+    cy = base - ease * CELL * 0.6;
   } else {
     cx = fx.c * CELL + CELL / 2;
     cy = fx.r * CELL + CELL / 2 - ease * CELL * 1.6;
@@ -990,6 +1572,74 @@ function drawCallout(fx, p) {
   bctx.fillText(fx.text, cx, cy);
 }
 
+// Draw the landing-hint glow on the piece's resting cells — a soft, breathing
+// fill plus a glowing outline in the hint hue. Overlay-only; called from draw().
+function drawMergeHint(hint) {
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 240);   // gentle breathing
+  bctx.save();
+  for (const [r, c] of hint.cells) {
+    if (r < 0) continue;
+    const x = c * CELL, y = r * CELL;
+    roundedPath(bctx, x + 2, y + 2, CELL - 4, CELL - 4, 5);
+    bctx.globalAlpha = 0.16 + 0.16 * pulse;
+    bctx.fillStyle = hint.color;
+    bctx.fill();
+    bctx.globalAlpha = 0.65 + 0.35 * pulse;
+    bctx.lineWidth = hint.continent ? 3.5 : 2.5;
+    bctx.strokeStyle = hint.color;
+    bctx.shadowColor = hint.color;
+    bctx.shadowBlur = (hint.continent ? 15 : 9) * (0.6 + 0.4 * pulse);
+    bctx.stroke();
+  }
+  bctx.restore();
+}
+
+// Sprint on-board readout: the live timer (top-left) and score-vs-goal progress
+// (top-right). Overlay-only — drawn with a heavy dark stroke so it stays legible
+// over any tile a freshly-spawned piece might sit beneath. Shown only while a
+// Sprint is actively being played.
+function drawSprintHUD() {
+  const time = formatPlayTime(sprintElapsedMs());
+  const prog = `${Math.min(score, SPRINT_GOAL).toLocaleString()} / ${SPRINT_GOAL.toLocaleString()}`;
+  bctx.save();
+  bctx.font = `800 13px "Segoe UI", system-ui, sans-serif`;
+  bctx.textBaseline = "top";
+  bctx.lineJoin = "round";
+  bctx.lineWidth = 3.5;
+  bctx.strokeStyle = "rgba(0,0,0,0.75)";
+  bctx.textAlign = "left";
+  bctx.strokeText(`⏱ ${time}`, 6, 5);
+  bctx.fillStyle = CALLOUT.continent;    // gold, matches the accent family
+  bctx.fillText(`⏱ ${time}`, 6, 5);
+  bctx.textAlign = "right";
+  bctx.strokeText(prog, BOARD_W - 6, 5);
+  bctx.fillStyle = "#ffffff";
+  bctx.fillText(prog, BOARD_W - 6, 5);
+  bctx.restore();
+}
+
+// Endless best-score ticker: the stored #1 to chase (top-right over the board),
+// switching to "New best!" once this run has passed it. Overlay-only and
+// read-only; shown only during an active endless run once a high score exists.
+// Drawn with a heavy dark stroke so it stays legible over any tile beneath it.
+function drawBestTicker() {
+  if (!(bestScoreToBeat > 0)) return;
+  const label = highScorePassed
+    ? "👑 New best!"
+    : `👑 Best ${bestScoreToBeat.toLocaleString()}`;
+  bctx.save();
+  bctx.font = `800 13px "Segoe UI", system-ui, sans-serif`;
+  bctx.textBaseline = "top";
+  bctx.textAlign = "right";
+  bctx.lineJoin = "round";
+  bctx.lineWidth = 3.5;
+  bctx.strokeStyle = "rgba(0,0,0,0.75)";
+  bctx.strokeText(label, BOARD_W - 6, 5);
+  bctx.fillStyle = highScorePassed ? CALLOUT.highscore : "#cbd5ff";
+  bctx.fillText(label, BOARD_W - 6, 5);
+  bctx.restore();
+}
+
 function draw() {
   drawGrid();
 
@@ -1001,28 +1651,35 @@ function draw() {
 
   if (!gameOver && current) {
     const country = COUNTRIES[current.country];
-    // Drop lane: a faint band under each column of the piece, ending in a
-    // map pin on the cell where that column will land.
-    const g = landingOffset();
-    const lowest = {};
-    for (let r = 0; r < current.shape.length; r++) {
-      for (let c = 0; c < current.shape[r].length; c++) {
-        if (current.shape[r][c]) lowest[c] = r;
-      }
+    // Next-piece ghost — a faint outline of where queue[0] would land, drawn
+    // first so it sits UNDER the active ghost / merge hint and never competes
+    // with them. Optional (Settings › Next-piece ghost, default off), read-only.
+    if (Settings.nextGhost()) {
+      const ng = nextGhostCells();
+      if (ng) drawNextGhost(ng);
     }
-    bctx.save();
-    for (const key of Object.keys(lowest)) {
-      const c = Number(key);
-      const bc = current.col + c;
-      const fromRow = current.row + lowest[c] + 1;
-      const landRow = current.row + lowest[c] + g;
-      if (landRow < 0) continue;
-      const top = Math.max(0, fromRow) * CELL;
-      const bottom = (landRow + 1) * CELL;
-      if (bottom > top) {
-        bctx.globalAlpha = COLORS.laneFill;
-        bctx.fillStyle = country.color;
-        bctx.fillRect(bc * CELL + 4, top, CELL - 8, bottom - top);
+    // Ghost — the landing-position outline. Optional (Settings › Ghost piece);
+    // drawing it is read-only, so skipping it changes nothing but the view.
+    if (Settings.ghost()) {
+      const g = ghostRow();
+      for (let r = 0; r < current.shape.length; r++) {
+        for (let c = 0; c < current.shape[r].length; c++) {
+          if (!current.shape[r][c]) continue;
+          const br = current.row + r + g;
+          const bc = current.col + c;
+          if (br < 0) continue;
+          roundedPath(bctx, bc * CELL + 2.5, br * CELL + 2.5, CELL - 5, CELL - 5, 4);
+          bctx.save();
+          bctx.globalAlpha = COLORS.ghostFill;
+          bctx.fillStyle = country.color;
+          bctx.fill();
+          bctx.globalAlpha = COLORS.ghostStroke;
+          bctx.lineWidth = 2;
+          bctx.setLineDash([5, 3]);
+          bctx.strokeStyle = country.color;
+          bctx.stroke();
+          bctx.restore();
+        }
       }
       // Map pin: a round head with a point, sitting in the landing cell.
       const px = bc * CELL + CELL / 2;
@@ -1039,7 +1696,23 @@ function draw() {
       bctx.fill();
       bctx.stroke();
     }
-    bctx.restore();
+    // Merge hint — glow the landing cells when a hard drop right now would
+    // complete a city merge (or cascade into a continent clear). Optional and
+    // read-only (Settings › Merge hint); it only draws, never changes play.
+    if (Settings.mergeHint()) {
+      const hint = mergeHintCells();
+      if (hint) drawMergeHint(hint);
+      // Merge-hint sound: the first frame a *continent-clear* opportunity appears
+      // (the stronger, continent-hue glow), play one quiet rising cue. Debounced
+      // on the no->yes edge so it fires once per appearance, not every frame;
+      // plain country-hue merge hints stay silent (too frequent). Music.cue
+      // respects the mute toggle and no-ops before the AudioContext is unlocked.
+      const nowContinent = !!(hint && hint.continent);
+      if (nowContinent && !lastContinentHint) Music.cue("hint");
+      lastContinentHint = nowContinent;
+    } else {
+      lastContinentHint = false;   // hint disabled — reset the edge detector
+    }
     // Active piece
     for (let r = 0; r < current.shape.length; r++) {
       for (let c = 0; c < current.shape[r].length; c++) {
@@ -1056,7 +1729,115 @@ function draw() {
     }
   }
 
+  // Over-board readouts (below any floating callouts): Sprint shows its
+  // timer + goal; an endless run shows the best-score ticker instead.
+  if (sprint && started && !gameOver) drawSprintHUD();
+  else if (currentMode() === "endless" && started && !gameOver) drawBestTicker();
+
   drawEffects(performance.now());
+  // Resume countdown number, on top of everything (but never while the pause
+  // overlay is up or the run is over).
+  if (resumeMs > 0 && started && !paused && !gameOver) drawResumeCountdown();
+  renderPresenceStrip();
+}
+
+// Big centred "3 · 2 · 1" over the board during a resume countdown (see
+// RESUME_STEP_MS / loop). Overlay-only — reads resumeMs and draws; it never
+// touches the board, score, events, or level. Each digit pops in slightly large,
+// dims the board a touch so it reads, then fades out as it expires.
+function drawResumeCountdown() {
+  const n = Math.ceil(resumeMs / RESUME_STEP_MS);
+  if (n <= 0) return;
+  // Life of the current digit: 1 at its start -> 0 as it expires. The `|| STEP`
+  // keeps a digit at full life on the exact boundary (e.g. resumeMs === 1200).
+  const life = (resumeMs % RESUME_STEP_MS || RESUME_STEP_MS) / RESUME_STEP_MS;
+  const ease = 1 - Math.pow(life, 2);        // 0 at the digit's start -> 1 at its end
+  bctx.save();
+  // Dim the board behind the number so it stays legible over any tiles.
+  bctx.globalAlpha = 0.4 * life;
+  bctx.fillStyle = "#0b1020";
+  bctx.fillRect(0, 0, BOARD_W, BOARD_H);
+  const cx = BOARD_W / 2, cy = BOARD_H / 2;
+  const scale = 1.15 - 0.15 * ease;          // pops in a touch larger, settles
+  bctx.globalAlpha = Math.max(0, Math.min(1, life * 2.2));   // fade out as it expires
+  bctx.translate(cx, cy);
+  bctx.scale(scale, scale);
+  bctx.font = `800 ${Math.round(CELL * 2.6)}px "Segoe UI", system-ui, sans-serif`;
+  bctx.textAlign = "center";
+  bctx.textBaseline = "middle";
+  bctx.lineJoin = "round";
+  bctx.lineWidth = 10;
+  bctx.strokeStyle = "rgba(0,0,0,0.72)";
+  bctx.strokeText(String(n), 0, 0);
+  bctx.fillStyle = CALLOUT.resume;
+  bctx.fillText(String(n), 0, 0);
+  bctx.restore();
+}
+
+// Continent presence strip (desktop, opt-in via Settings › Continent strip,
+// default off). A one-glance, read-only count of how many *country* (merged)
+// tiles each continent currently has on the board, so a player can see which
+// continent is closest to a >=3-tile continent clear without counting cells by
+// eye. It reads `board` only and writes solely to its own DOM nodes — never the
+// score, events, level, or the board itself; same read-only discipline as the
+// stats counters and the pause minimap. Driven from draw() every frame, but a
+// small signature guard rebuilds the DOM only when the counts (or the on/off
+// setting) actually change, so the per-frame call is cheap — a 180-cell scan and
+// a string compare. The strip is forced off on phones via CSS (the one-screen
+// grid has no room); JS gating + CSS both keep it desktop-only.
+let presenceSig = null;
+function renderPresenceStrip() {
+  if (!el.presence) return;                 // older cached HTML without the element
+  if (!Settings.presence()) {
+    if (presenceSig !== "off") {
+      el.presence.classList.add("hidden");
+      if (el.presenceRows) el.presenceRows.innerHTML = "";
+      presenceSig = "off";
+    }
+    return;
+  }
+  // Count country (merged) tiles per continent — a pure read of the board.
+  const counts = {};
+  if (board) {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = board[r][c];
+        if (t && t.kind === "country") counts[t.continent] = (counts[t.continent] || 0) + 1;
+      }
+    }
+  }
+  const keys = Object.keys(CONTINENTS).filter((k) => counts[k] > 0);
+  const sig = keys.map((k) => `${k}:${counts[k]}`).join(",");
+  if (sig === presenceSig) return;          // unchanged — no DOM churn
+  presenceSig = sig;
+
+  if (!el.presenceRows) return;
+  el.presenceRows.innerHTML = "";
+  if (!keys.length) { el.presence.classList.add("hidden"); return; }
+  for (const k of keys) {
+    const cont = CONTINENTS[k];
+    const row = document.createElement("div");
+    row.className = "pres-row";
+    // >= CONTINENT_MIN country tiles means a clear is one adjacency away — flag it.
+    if (counts[k] >= CONTINENT_MIN) row.classList.add("near");
+    row.style.setProperty("--hue", cont.swatch);
+    const dot = document.createElement("span");
+    dot.className = "pres-dot";
+    dot.style.background = cont.swatch;
+    const mk = continentMarkerSVG(k, "pres-marker");   // CSS-gated colourblind shape
+    const name = document.createElement("span");
+    name.className = "pres-name";
+    name.textContent = cont.name;
+    const n = document.createElement("b");
+    n.className = "pres-count";
+    n.textContent = String(counts[k]);
+    row.appendChild(dot);
+    if (mk) row.appendChild(mk);
+    row.appendChild(name);
+    row.appendChild(n);
+    el.presenceRows.appendChild(row);
+  }
+  el.presence.classList.remove("hidden");
 }
 
 // Draw one piece centred — by its filled bounding box, so every shape sits
@@ -1089,6 +1870,24 @@ function drawPieceSlot(ctx, piece, x, y, w, h, cell, alpha) {
         code: piece.codes[r][c],
       });
     }
+  }
+  // Faint per-type accent (Settings › Type accents, default on): a thin rounded
+  // underline in the tetromino's fixed hue, centred below the piece's filled
+  // bounding box. Drawn inside the slot's alpha so faded queue pieces fade their
+  // accent too; kept clear of the cells so it never competes with the colours
+  // that carry the gameplay. View-only — reads the setting and the piece type.
+  if (piece.type && TYPE_ACCENT[piece.type] &&
+      typeof Settings !== "undefined" && Settings.typeTint()) {
+    const bw = (maxC - minC + 1) * cell;
+    const bh = (maxR - minR + 1) * cell;
+    const barW = Math.max(cell, bw * 0.66);
+    const barH = Math.max(2, Math.round(cell * 0.14));
+    const bx = offX + (bw - barW) / 2;
+    const by = offY + bh + Math.max(3, Math.round(cell * 0.18));
+    ctx.globalAlpha = (alpha != null ? alpha : 1) * 0.85;
+    ctx.fillStyle = TYPE_ACCENT[piece.type];
+    roundedPath(ctx, bx, by, barW, barH, barH / 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -1173,6 +1972,10 @@ function buildLegend() {
     sw.style.background = cont.swatch;
     sw.style.color = cont.swatch;      // drives the swatch's hue-matched glow
     head.appendChild(sw);
+    // Colourblind shape marker (shown only when Settings › Colourblind markers
+    // is on, via the body.cb-markers CSS gate), mirroring the on-tile marker.
+    const mk = continentMarkerSVG(key, "cont-marker");
+    if (mk) head.appendChild(mk);
     head.appendChild(document.createTextNode(cont.name));
 
     const list = document.createElement("div");
@@ -1198,7 +2001,13 @@ function showOverlay(title, text, btnLabel) {
   el.overlayNameForm.classList.add("hidden");
   el.overlayScores.classList.add("hidden");
   if (el.overlayStats) el.overlayStats.classList.add("hidden");
+  if (el.overlayBadges) el.overlayBadges.classList.add("hidden");
+  if (el.overlayCombo) el.overlayCombo.classList.add("hidden");
+  if (el.overlayShareBtn) el.overlayShareBtn.classList.add("hidden");
+  if (el.minimap) el.minimap.classList.add("hidden");
+  if (el.gameoverBoard) el.gameoverBoard.classList.add("hidden");
   if (el.overlayModeBtn) el.overlayModeBtn.classList.add("hidden");
+  if (el.overlayModeBtn2) el.overlayModeBtn2.classList.add("hidden");
   if (el.overlayDaily) el.overlayDaily.classList.add("hidden");
   el.overlay.classList.remove("hidden");
 }
@@ -1207,14 +2016,27 @@ function hideOverlay() {
   el.overlay.classList.add("hidden");
 }
 
-// The secondary overlay button that switches mode. `mode` is the mode it starts
-// ("daily" or "endless"); pass null to leave it hidden.
-function setModeButton(mode) {
-  if (!el.overlayModeBtn) return;
-  if (!mode) { el.overlayModeBtn.classList.add("hidden"); return; }
-  el.overlayModeBtn.dataset.mode = mode;
-  el.overlayModeBtn.textContent = mode === "daily" ? "Daily" : "Endless";
-  el.overlayModeBtn.classList.remove("hidden");
+// The three play modes and their button labels, in the order the mode buttons
+// offer them. The primary button restarts the CURRENT mode; the two secondary
+// mode buttons offer the other two, so no mode is ever a dead end.
+const MODES = ["endless", "daily", "sprint"];
+const MODE_LABEL = { endless: "Endless", daily: "Daily", sprint: "Sprint" };
+
+// Fill the two secondary overlay buttons with the modes OTHER than `current`
+// (e.g. current "endless" -> "Daily" and "Sprint"). Pass null to hide both.
+// Each button carries the mode it starts in `dataset.mode`; the shared click
+// handler reads that and launches it.
+function setModeButtons(current) {
+  const others = current == null ? [] : MODES.filter((m) => m !== current);
+  const btns = [el.overlayModeBtn, el.overlayModeBtn2];
+  btns.forEach((btn, i) => {
+    if (!btn) return;
+    const m = others[i];
+    if (!m) { btn.classList.add("hidden"); return; }
+    btn.dataset.mode = m;
+    btn.textContent = MODE_LABEL[m];
+    btn.classList.remove("hidden");
+  });
 }
 
 // One-line daily status on an overlay (date + today's best). Hidden by default.
@@ -1224,20 +2046,45 @@ function showDailyTag(text) {
   el.overlayDaily.classList.remove("hidden");
 }
 
-function dailyStatus() {
-  const b = Daily.best();
-  return b > 0 ? `today's best ${b.toLocaleString()}` : "no score yet today";
+// Best-cascade-chain goal line for a mode ("Best chain: ×N — can you beat it?").
+// Shown on the start screen and on a game over; hidden until a real chain (2+
+// passes) has been recorded, since a lone merge isn't a combo worth chasing.
+function showComboTag(mode) {
+  if (!el.overlayCombo) return;
+  const b = Combo.best(mode);
+  if (b < 2) { el.overlayCombo.classList.add("hidden"); return; }
+  el.overlayCombo.textContent = `🏆 Best chain: ×${b} — can you beat it?`;
+  el.overlayCombo.classList.remove("hidden");
 }
 
-// Sidebar indicator shown only while a Daily Challenge is being played.
+function dailyStatus() {
+  const b = Daily.best();
+  const base = b > 0 ? `today's best ${b.toLocaleString()}` : "no score yet today";
+  const s = Daily.streak();
+  return s > 0 ? `${base} · 🔥 ${s}-day streak` : base;
+}
+
+// Sidebar indicator shown only while a Daily Challenge or Sprint is being played.
 function updateModeTag() {
   if (!el.modeTag) return;
   if (challenge) {
     el.modeTag.textContent = `🗓 Daily · ${Daily.todayKey()}`;
     el.modeTag.classList.remove("hidden");
+  } else if (sprint) {
+    el.modeTag.textContent = `🏁 Sprint · reach ${SPRINT_GOAL.toLocaleString()}`;
+    el.modeTag.classList.remove("hidden");
   } else {
     el.modeTag.classList.add("hidden");
   }
+}
+
+// Live Sprint play time (ms): the banked play time plus the open segment while
+// actually playing. Uses the same segmented clock as the stats panel, so
+// paused / backgrounded stretches are excluded and the on-board timer matches
+// the final recorded time exactly.
+function sprintElapsedMs() {
+  if (!stats) return 0;
+  return paused ? stats.playMs : stats.playMs + (performance.now() - stats.segMs);
 }
 
 // Format accumulated play time (ms) as m:ss.
@@ -1312,6 +2159,47 @@ function showRunStats() {
   box.classList.remove("hidden");
 }
 
+// Paint and reveal the achievements badge grid from the persisted Badges state
+// (see badges.js). Shown on the start screen and every game-over overlay (never
+// on pause — showOverlay hides it, and only the start/game-over paths call this).
+// Read-only wrt game state: it only reads the earned set. Rebuilt each call with
+// textContent, so no injection. Tolerant of a headless/test context without the
+// Badges module.
+function showBadges() {
+  const box = el.overlayBadges;
+  if (!box || typeof Badges === "undefined") return;
+  while (box.firstChild) box.removeChild(box.firstChild);
+
+  const c = Badges.count();
+  const title = document.createElement("div");
+  title.className = "scores-title";
+  title.textContent = `Badges (${c.earned}/${c.total})`;
+  box.appendChild(title);
+
+  const grid = document.createElement("div");
+  grid.className = "badge-grid";
+  for (const b of Badges.all()) {
+    const earned = Badges.isEarned(b.id);
+    const cell = document.createElement("div");
+    cell.className = "badge" + (earned ? " earned" : " locked");
+    cell.title = earned ? b.desc : `Locked — ${b.desc}`;
+
+    const icon = document.createElement("span");
+    icon.className = "badge-icon";
+    icon.textContent = earned ? b.icon : "🔒";
+
+    const name = document.createElement("span");
+    name.className = "badge-name";
+    name.textContent = b.name;
+
+    cell.appendChild(icon);
+    cell.appendChild(name);
+    grid.appendChild(cell);
+  }
+  box.appendChild(grid);
+  box.classList.remove("hidden");
+}
+
 // Reveal the high-score table inside the current overlay, optionally
 // highlighting a freshly-saved run at `highlightRank` (0-based, -1 for none).
 function showScores(highlightRank) {
@@ -1319,32 +2207,187 @@ function showScores(highlightRank) {
   el.overlayScores.classList.remove("hidden");
 }
 
+// A tiny spoiler-free row of continent squares for the Daily share card: the
+// continents this run leaned on most (by city tiles placed, same source as the
+// stats panel's "top continent"), ordered by use and sized roughly in
+// proportion, capped so the row stays short. Reveals nothing about the board.
+function shareSquares() {
+  if (!stats) return "";
+  const entries = Object.keys(stats.continentUse)
+    .map((k) => [k, stats.continentUse[k]])
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (!entries.length) return "";
+  const total = entries.reduce((sum, [, n]) => sum + n, 0);
+  const CAP = 8;
+  let out = "", used = 0;
+  for (const [k, n] of entries) {
+    if (used >= CAP) break;
+    let cnt = Math.max(1, Math.round((n / total) * 5));
+    cnt = Math.min(cnt, CAP - used);
+    out += (SHARE_SQUARE[k] || "⬜").repeat(cnt);
+    used += cnt;
+  }
+  return out;
+}
+
+// Build the spoiler-free Daily result card copied to the clipboard. Date, final
+// score + level, the continent-square summary, the live streak, and the play
+// link — nothing that spoils the day's board. Call at Daily game over, after
+// Daily.record() has run (so the streak is up to date).
+function buildDailyShareText() {
+  const parts = [`Atlas Drop Daily ${Daily.todayKey()}`,
+    `Score ${score.toLocaleString()} · Level ${level}`];
+  const squares = shareSquares();
+  if (squares) parts.push(squares);
+  const s = Daily.streak();
+  if (s > 0) parts.push(`🔥 ${s}-day streak`);
+  parts.push(PLAY_URL);
+  return parts.join("\n");
+}
+
+// Copy text to the clipboard. Prefers the async Clipboard API; falls back to a
+// hidden-textarea execCommand so it still works from a file:// URL (and older
+// browsers). No network — this is a local clipboard write only. Resolves to
+// true on success, false if the browser blocked every path.
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function copyToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).then(
+      () => true,
+      () => fallbackCopy(text),
+    );
+  }
+  return Promise.resolve(fallbackCopy(text));
+}
+
+// Briefly reflect a copy attempt on the Share button, then restore its label.
+let shareLabelTimer = null;
+function flashShareLabel(msg) {
+  const btn = el.overlayShareBtn;
+  if (!btn) return;
+  if (shareLabelTimer) { clearTimeout(shareLabelTimer); shareLabelTimer = null; }
+  btn.textContent = msg;
+  shareLabelTimer = setTimeout(() => {
+    btn.textContent = "Share result";
+    shareLabelTimer = null;
+  }, 1500);
+}
+
+// A Sprint run reached SPRINT_GOAL — end it as a win. Routes through the normal
+// game-over path (endGame) so pause/music/stats are closed out the same way;
+// `sprintWon` tells endGame to show the finish-time result instead of "Game Over".
+// Idempotent: a second call (e.g. the loop firing the same frame) is a no-op.
+function winSprint() {
+  if (gameOver) return;
+  sprintWon = true;
+  gameOver = true;
+  goSnapPiece = null;           // a win, not a top-out: the replay shows just the board
+  awardBadge("sprint-clear");   // reached the goal — the Sprinter badge is earned
+  updateHUD();
+  endGame();
+}
+
 function endGame() {
   Music.pause();
   padStopAllRepeats();   // no held-direction repeat survives game over
+  Coachmarks.dismiss();  // clear any first-play hint so the game-over overlay is clean
+
+  // Snapshot the final board, before any reset path, so the game-over overlay can
+  // show how the run ended (see renderGameOverReplay). goSnapPiece was already set
+  // where gameOver was raised (the unplaceable piece, or null on a board overflow /
+  // Sprint win). References, not copies — nothing mutates these arrays after game
+  // over, and newGame reassigns `board`/`current` to fresh objects on restart.
+  goSnapBoard = board;
 
   // Close out the active-play clock for the stats panel. Game over only ever
   // fires from live play (never while paused), so the current segment is open.
   if (stats) stats.playMs += performance.now() - stats.segMs;
+
+  if (sprint) {
+    // Sprint keeps its own best-time record (its own localStorage key); it never
+    // enters the endless top-10 table, and the name entry doesn't appear here. A
+    // time is only recorded on a WIN (the goal was reached) — a top-out short of
+    // it is a did-not-finish and records nothing.
+    const ms = stats ? stats.playMs : 0;
+    if (sprintWon) {
+      const res = Sprint.record(SPRINT_GOAL, ms);
+      const verdict = res.isNew
+        ? `New best time: ${formatPlayTime(res.best)}!`
+        : `Best time: ${formatPlayTime(res.best)}.`;
+      showOverlay("Sprint Clear!",
+        `You reached ${SPRINT_GOAL.toLocaleString()} in ${formatPlayTime(ms)}.`,
+        "Play again");
+      showDailyTag(`🏁 Sprint · ${verdict}`);
+    } else {
+      const bestMs = Sprint.best(SPRINT_GOAL);
+      showOverlay("Game Over",
+        `Topped out at ${score.toLocaleString()} of ${SPRINT_GOAL.toLocaleString()}.`,
+        "Play again");
+      showDailyTag(bestMs > 0
+        ? `🏁 Sprint · best time ${formatPlayTime(bestMs)}`
+        : `🏁 Sprint · reach ${SPRINT_GOAL.toLocaleString()} as fast as you can`);
+    }
+    showRunStats();               // this run's summary, below the sprint tag
+    renderGameOverReplay();       // how it ended: the final board snapshot
+    showComboTag("sprint");       // best-chain goal for this mode
+    showBadges();                 // achievements earned / still to unlock
+    setModeButtons("sprint");     // offer a switch to Endless or Daily
+    pendingRun = null;
+    return;
+  }
 
   if (challenge) {
     // Daily runs keep their own board: record against today's best (its own
     // localStorage key) — they never enter the endless top-10 table, and the
     // endless table / name entry don't appear here.
     const res = Daily.record(score);
+    if (res.streak >= 7) awardBadge("streak-7");   // 7-day Daily streak badge
     const verdict = res.isNew && score > 0
       ? `New daily best: ${res.best.toLocaleString()}!`
       : (res.best > 0 ? `Today's best: ${res.best.toLocaleString()}.` : "");
+    const streakTag = res.streak > 0 ? ` · 🔥 ${res.streak}-day streak` : "";
     showOverlay("Game Over", `You scored ${score.toLocaleString()} on today's Daily Challenge.`, "Play again");
-    showDailyTag(`🗓 Daily · ${Daily.todayKey()}${verdict ? " · " + verdict : ""}`);
+    showDailyTag(`🗓 Daily · ${Daily.todayKey()}${verdict ? " · " + verdict : ""}${streakTag}`);
     showRunStats();               // this run's summary, below the daily tag
-    setModeButton("endless");     // offer a switch back to endless play
+    renderGameOverReplay();       // how it ended: the final board snapshot
+    // Snapshot the spoiler-free share card now (Daily.record has run, so the
+    // streak is current) and reveal the Share button for this game over only.
+    dailyShareText = buildDailyShareText();
+    if (el.overlayShareBtn) {
+      el.overlayShareBtn.textContent = "Share result";
+      el.overlayShareBtn.classList.remove("hidden");
+    }
+    showComboTag("daily");        // best-chain goal for this mode
+    showBadges();                 // achievements earned / still to unlock
+    setModeButtons("daily");      // offer a switch to Endless or Sprint
     pendingRun = null;
     return;
   }
 
   showOverlay("Game Over", `You scored ${score.toLocaleString()} across ${level} level(s).`, "Play again");
   showRunStats();                 // this run's summary, shown with the table / name entry
+  renderGameOverReplay();         // how it ended: the final board snapshot
+  showComboTag("endless");        // best-chain goal for this mode
+  showBadges();                   // achievements earned / still to unlock
   if (Scores.qualifies(score)) {
     // New top-10 run — ask for a name before showing anything else. The mode
     // button stays hidden here so a stray click can't discard the pending run;
@@ -1355,7 +2398,7 @@ function endGame() {
     el.overlayNameInput.focus();
   } else {
     pendingRun = null;
-    setModeButton("daily");       // offer today's Daily Challenge
+    setModeButtons("endless");    // offer Daily or Sprint
     showScores(-1);
   }
 }
@@ -1373,7 +2416,7 @@ function saveHighScore() {
   el.overlayNameForm.classList.add("hidden");
   // Hand the keyboard back to the game so R / Play-again work right after saving.
   el.overlayNameInput.blur();
-  setModeButton("daily");         // now safe to offer a mode switch
+  setModeButtons("endless");      // now safe to offer Daily / Sprint
   showScores(rank);
   el.overlayBtn.focus();
 }
@@ -1383,10 +2426,30 @@ function loop(time = 0) {
   const delta = time - lastTime;
   lastTime = time;
   if (started && !paused && !gameOver) {
-    dropCounter += delta;
-    if (dropCounter > dropInterval) {
-      softDropGravity();
-      dropCounter = 0;
+    if (resumeMs > 0) {
+      // Resume countdown is running: freeze gravity and the play clock while the
+      // "3 · 2 · 1" ticks over the board, then normal play resumes on its own.
+      // Pinning segMs to now each frame keeps the countdown out of the stats /
+      // Sprint play-clock (same effect as paused time), with at most one frame
+      // of slack when it ends.
+      resumeMs = Math.max(0, resumeMs - delta);
+      if (stats) stats.segMs = time;
+      dropCounter = 0;        // start a full gravity interval after "go" — no instant drop
+    } else if (sprint && score >= SPRINT_GOAL) {
+      // Sprint: finishing the goal ends the run immediately (caught here too, not
+      // just at a lock, so soft-drop points that cross the line also win). winSprint
+      // is idempotent, so firing it here and at a lock the same frame is harmless.
+      winSprint();
+    } else {
+      dropCounter += delta;
+      if (dropCounter > dropInterval) {
+        softDropGravity();
+        dropCounter = 0;
+      }
+      // Endless: catch the score crossing the high-score line via soft-drop
+      // points too (merge/row crossings are caught at the lock). One-shot.
+      checkHighScorePass();
+      checkScoreBadges();   // soft-drop points can cross a score-milestone badge too
     }
   }
   draw();
@@ -1406,6 +2469,94 @@ function softDropGravity() {
 // button so both do exactly the same thing. No-op before play starts or once
 // the game is over. Always clears any held-direction auto-repeat (see the pad)
 // so a pause can't leave the piece sliding.
+// Board snapshot: a small, non-interactive picture of a board state, drawn into
+// a given canvas with MINI_CELL tiles. Shared by the pause minimap (a read of the
+// live board so a returning player can re-read the situation) and the game-over
+// replay (the board captured at top-out). READ-ONLY — it only reads the arrays it
+// is handed; it never mutates game state, score, or the main board canvas.
+function drawSnapTile(ctx, c, r, t) {
+  const x = c * MINI_CELL, y = r * MINI_CELL;
+  if (t.kind === "country") {
+    // Continent-hue dot for a merged country tile.
+    const hue = (CONTINENTS[t.continent] && CONTINENTS[t.continent].swatch) || t.color;
+    ctx.fillStyle = hue;
+    ctx.beginPath();
+    ctx.arc(x + MINI_CELL / 2, y + MINI_CELL / 2, MINI_CELL * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Country-colour square for a city tile.
+    ctx.fillStyle = t.color;
+    ctx.fillRect(x + 0.5, y + 0.5, MINI_CELL - 1, MINI_CELL - 1);
+  }
+}
+
+// Paint `boardArr` (and, if given, the falling `piece` overlaid in its country
+// colour) into `canvas`/`ctx`. The canvas buffer is sized straight from
+// devicePixelRatio, so there is no layout dependency and render order is free.
+function renderBoardSnapshot(ctx, canvas, boardArr, piece) {
+  if (!ctx || !canvas || !boardArr) return;
+  const dpr = window.devicePixelRatio || 1;
+  const bw = Math.round(MINI_W * dpr), bh = Math.round(MINI_H * dpr);
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Board background gradient (same palette as the main board).
+  const bg = ctx.createLinearGradient(0, 0, 0, MINI_H);
+  bg.addColorStop(0, COLORS.boardTop);
+  bg.addColorStop(1, COLORS.boardBottom);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, MINI_W, MINI_H);
+
+  // Locked tiles.
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const t = boardArr[r][c];
+      if (t) drawSnapTile(ctx, c, r, t);
+    }
+  }
+
+  // Overlay the falling piece (not yet in `boardArr`) in its country colour with
+  // a light outline, so the snapshot shows exactly where that piece sits.
+  if (piece) {
+    const color = (COUNTRIES[piece.country] && COUNTRIES[piece.country].color) || "#ffffff";
+    for (let r = 0; r < piece.shape.length; r++) {
+      for (let c = 0; c < piece.shape[r].length; c++) {
+        if (!piece.shape[r][c]) continue;
+        const br = piece.row + r, bc = piece.col + c;
+        if (br < 0 || br >= ROWS || bc < 0 || bc >= COLS) continue;
+        const x = bc * MINI_CELL, y = br * MINI_CELL;
+        ctx.fillStyle = color;
+        ctx.fillRect(x + 0.5, y + 0.5, MINI_CELL - 1, MINI_CELL - 1);
+        ctx.strokeStyle = "rgba(255,255,255,0.9)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 1, y + 1, MINI_CELL - 2, MINI_CELL - 2);
+      }
+    }
+  }
+}
+
+// Pause minimap: a snapshot of the LIVE board (plus the active piece, while a
+// game is in progress) drawn fresh every time the pause overlay opens.
+function renderPauseMinimap() {
+  const piece = (started && !gameOver && current) ? current : null;
+  renderBoardSnapshot(mctx, miniCanvas, board, piece);
+}
+
+// Game-over replay: the board captured at the moment of top-out (see endGame),
+// with the piece that overflowed drawn on top, so the game-over overlay carries a
+// quiet "here's how it ended" picture beside the run stats. Reveals its wrapper
+// after painting (showOverlay hides it for the start / pause / next game over).
+function renderGameOverReplay() {
+  if (!goctx || !goCanvas) return;
+  // goSnapPiece is passed through as-is: null (board overflow / Sprint win) draws
+  // the final board with no floating piece, which is the honest end state.
+  renderBoardSnapshot(goctx, goCanvas, goSnapBoard || board, goSnapPiece);
+  if (el.gameoverBoard) el.gameoverBoard.classList.remove("hidden");
+}
+
 function togglePause() {
   if (!started || gameOver) return;
   paused = !paused;
@@ -1414,12 +2565,27 @@ function togglePause() {
     // (incl. auto-pause when backgrounded) don't inflate the stats-panel clock.
     if (stats) stats.playMs += performance.now() - stats.segMs;
     showOverlay("Paused", "Press P or tap ⏸ to resume.", "Restart");
+    // Snapshot the board into the pause overlay so a returning player can re-read
+    // the situation. The snapshot sizes its own canvas buffer from devicePixelRatio
+    // (no layout dependency), so render order is free; reveal it after rendering.
+    renderPauseMinimap();
+    if (el.minimap) el.minimap.classList.remove("hidden");
     if (challenge) showDailyTag(`🗓 Daily · ${Daily.todayKey()} · ${dailyStatus()}`);
+    else if (sprint) showDailyTag(`🏁 Sprint · ${formatPlayTime(stats ? stats.playMs : 0)} · ${score.toLocaleString()} / ${SPRINT_GOAL.toLocaleString()}`);
     Music.pause();
   } else {
-    if (stats) stats.segMs = performance.now();   // start a fresh play segment
     hideOverlay();
     Music.play();
+    // Resume countdown (Settings › Resume countdown, default on): hold the board
+    // frozen behind a "3 · 2 · 1" count before gravity resumes, so a player back
+    // from a break isn't dropped straight into live play. loop() ticks it down and
+    // freezes the play clock while it runs, so it is treated as paused time. This
+    // fires for both a hand pause and the backgrounded auto-pause, since both
+    // resume through here. Speed players can turn it off; it is also skipped in a
+    // headless/test context where Settings isn't present.
+    resumeMs = (typeof Settings === "undefined" || Settings.resumeCountdown())
+      ? RESUME_STEPS * RESUME_STEP_MS : 0;
+    if (stats) stats.segMs = performance.now();   // start a fresh play segment
   }
   padStopAllRepeats();
 }
@@ -1438,6 +2604,12 @@ function onKey(e) {
   // everything else is ignored, so the game underneath never moves.
   if (Study.isOpen()) {
     if (e.key === "Escape") { Study.close(); e.preventDefault(); }
+    return;
+  }
+
+  // Same for the Settings overlay: Escape closes it, everything else is ignored.
+  if (Settings.isOpen()) {
+    if (e.key === "Escape") { Settings.close(); e.preventDefault(); }
     return;
   }
 
@@ -1465,6 +2637,9 @@ function onKey(e) {
     return;
   }
   if (paused) return;
+  // During the resume countdown the piece is held until "go" — movement, rotation
+  // and drops are ignored (P above still re-pauses; R / M handled earlier).
+  if (resumeMs > 0) return;
 
   switch (e.key) {
     case "ArrowLeft": move(-1); e.preventDefault(); break;
@@ -1494,7 +2669,7 @@ let touch = null;
 // pause, game over) or the Study view is up it covers the canvas, so this is
 // belt-and-suspenders — but it keeps a stray touch from moving a hidden piece.
 function touchPlayable() {
-  return started && !paused && !gameOver && !Study.isOpen();
+  return started && !paused && !gameOver && resumeMs <= 0 && !Study.isOpen() && !Settings.isOpen();
 }
 
 // Displayed board cell size in CSS px — derives the move step and drop
@@ -1631,22 +2806,43 @@ function newGame() {
   board = emptyBoard();
   score = 0;
   lines = 0;
-  level = 1;
-  events = 0;
+  // Endless play may start at a chosen level (Settings › Starting level) so
+  // veterans can skip the slow open; Daily always starts at level 1 so the
+  // day's scores stay comparable. We seed `events` to the exact count that the
+  // leveling formula (resolveBoard: level = 1 + floor(events / EVENTS_PER_LEVEL))
+  // maps to that level, so the level reads right from the first piece and keeps
+  // climbing normally — nothing else in the scoring/cascade path is touched.
+  // Daily and Sprint always start at level 1 (ignoring the endless Starting-level
+  // setting) so their scores / times stay comparable; endless honours the setting.
+  const startLevel = (challenge || sprint) ? 1 : Settings.startLevel();
+  level = startLevel;
+  levelShown = startLevel;   // level-up FX only fire on an increase past this
+  events = (startLevel - 1) * EVENTS_PER_LEVEL;
   paused = false;
   gameOver = false;
+  sprintWon = false;
+  resumeMs = 0;              // a fresh/restarted run never opens with a countdown
   dropCounter = 0;
   lastTime = 0;
-  dropInterval = BASE_DROP_MS;
+  dropInterval = Math.max(MIN_DROP_MS, BASE_DROP_MS - (level - 1) * DROP_STEP_MS);
   effects = [];
   hold = null;
   holdUsed = false;
   challengeSeq = [];
   stats = newStats();
   stats.segMs = performance.now();   // the play clock starts now (beginRun begins play immediately)
+  comboBest = Combo.best(currentMode());   // the best cascade chain this run has to beat
+  // Endless best-score ticker: capture the stored #1 to chase this run. Endless
+  // only — Daily and Sprint have their own records, so no ticker there.
+  bestScoreToBeat = (currentMode() === "endless") ? endlessBestScore() : 0;
+  highScorePassed = false;
+  lastContinentHint = false;   // no merge hint is showing on a fresh board
+  goSnapBoard = null;          // no end-of-run board snapshot until this run tops out
+  goSnapPiece = null;
   if (challenge) Daily.reset();   // re-seed the day's deterministic stream first
   roster = dealRoster();          // daily: from the seed, before any piece is drawn
   buildLegend();
+  bag = [];               // start each run with a fresh 7-bag (refilled on first draw)
   queue = [];
   fillQueue();            // endless: uniform on an empty board. daily: seeded stream.
   current = shiftQueue();
@@ -1655,7 +2851,7 @@ function newGame() {
   resetChain();
   drawQueue();
   drawHold();
-  Music.setLevel(1);
+  Music.setLevel(level);   // honours an endless starting level (Settings), not always 1
 }
 
 // Begin — or restart — active play immediately, in whatever mode `challenge` is
@@ -1665,44 +2861,72 @@ function beginRun() {
   started = true;
   hideOverlay();
   Music.play();
+  // First game ever? Point a new player at the Hold slot and the Next queue.
+  // Once, ever; view-only; honours the Settings "New-player hints" toggle.
+  Coachmarks.maybeShow();
 }
 
-function startGame() { challenge = false; beginRun(); }   // endless
-function startDaily() { challenge = true; beginRun(); }   // today's Daily Challenge
+function startGame() { challenge = false; sprint = false; beginRun(); }   // endless
+function startDaily() { challenge = true; sprint = false; beginRun(); }   // today's Daily Challenge
+function startSprint() { challenge = false; sprint = true; beginRun(); }  // race to SPRINT_GOAL
 function restartRun() { beginRun(); }                     // R / primary button: same mode
+
+// Launch a mode by name — the shared target for the two overlay mode buttons.
+function startMode(mode) {
+  if (mode === "daily") startDaily();
+  else if (mode === "sprint") startSprint();
+  else startGame();
+}
 
 // The screen shown on load: the board is ready but nothing falls and the music
 // stays silent until the player chooses Play, Daily, or Study first.
 function showStartScreen() {
   challenge = false;
+  sprint = false;
   newGame();
   started = false;
   pendingRun = null;
   Music.pause();
   showOverlay(
     "Atlas Drop",
-    "Group cities into countries, countries into continents. Press Play to begin, try today's Daily Challenge, or Study the world first.",
+    "Group cities into countries, countries into continents. Press Play to begin, try today's Daily Challenge, race a Sprint, or Study the world first.",
     "Play",
   );
-  setModeButton("daily");
+  setModeButtons("endless");     // offer Daily and Sprint beside Play
   showDailyTag(`🗓 Daily · ${Daily.todayKey()} · ${dailyStatus()}`);
+  showComboTag("endless");       // best-chain goal to chase (endless)
   showScores(-1);     // the hall of fame greets every new player
+  showBadges();       // achievements earned / still to unlock
 }
 
 // The primary overlay button (Play / Restart / Play again) begins a fresh run in
-// the CURRENT mode: endless from the start screen (where challenge is false), or
-// the same mode you were just playing on pause / game over. The secondary "mode"
-// button switches between Endless and Daily.
+// the CURRENT mode: endless from the start screen (where challenge/sprint are
+// false), or the same mode you were just playing on pause / game over. The two
+// secondary "mode" buttons switch to the other two modes (Endless / Daily / Sprint).
 el.overlayBtn.addEventListener("click", () => {
   Music.unlock();
   restartRun();
 });
 
-el.overlayModeBtn.addEventListener("click", () => {
-  Music.unlock();
-  if (el.overlayModeBtn.dataset.mode === "daily") startDaily();
-  else startGame();
-});
+// Both mode buttons share one handler — each launches the mode it carries.
+for (const btn of [el.overlayModeBtn, el.overlayModeBtn2]) {
+  if (!btn) continue;
+  btn.addEventListener("click", () => {
+    Music.unlock();
+    startMode(btn.dataset.mode);
+  });
+}
+
+// Share the current Daily result: copy the spoiler-free card to the clipboard
+// (local only — no network) and reflect success/failure on the button briefly.
+if (el.overlayShareBtn) {
+  el.overlayShareBtn.addEventListener("click", () => {
+    if (!dailyShareText) return;
+    copyToClipboard(dailyShareText).then((ok) => {
+      flashShareLabel(ok ? "Copied!" : "Copy failed");
+    });
+  });
+}
 
 // Submitting the name form (Save button or Enter) records the pending run.
 el.overlayNameForm.addEventListener("submit", (e) => {
@@ -1726,6 +2950,7 @@ if ("ontouchstart" in window || (navigator.maxTouchPoints || 0) > 0) {
   document.body.classList.add("has-touch");
 }
 
+applyThemePalette();   // seed COLORS from the saved board theme before first paint
 buildLegend();
 fitAllCanvases();
 window.addEventListener("resize", fitAllCanvases);

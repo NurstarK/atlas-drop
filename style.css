@@ -20,6 +20,41 @@
   --accent: #fbbf24;
   --accent-2: #f59e0b;
   --radius: 10px;
+  /* Page-background base gradient stops (behind the continent-hue glows).
+     Board themes (body.theme-*) re-tint these for a darker / brighter page. */
+  --grad-top: #1b2153;
+  --grad-bot: #1a1440;
+}
+
+/* ----------------------- Board themes (cosmetic) ----------------------
+   Chosen in Settings › Board theme (see themes.js). A theme re-tints only the
+   neutral chrome — page background, panels, lines — plus the canvas board
+   gradient (handled in game.js via COLORS). The continent hues, country
+   colours, and gold accent are deliberately NOT overridden, so gameplay
+   colour, the legend, and tile readability are identical in every theme. */
+body.theme-midnight {
+  --bg: #05060f;
+  --bg-2: #0a0c18;
+  --panel: #10121f;
+  --panel-2: #181b2c;
+  --line: #2a2f48;
+  --line-soft: #1d2138;
+  --grad-top: #0a0d1e;
+  --grad-bot: #05040f;
+}
+
+body.theme-contrast {
+  --bg: #1a2150;
+  --bg-2: #202858;
+  --panel: #2a3372;
+  --panel-2: #38428f;
+  --line: #5a67b6;
+  --line-soft: #46519a;
+  --text: #ffffff;
+  --muted: #e2e7ff;
+  --muted-2: #c3cbf2;
+  --grad-top: #28306e;
+  --grad-bot: #221a5a;
 }
 
 * { box-sizing: border-box; }
@@ -37,7 +72,7 @@ body {
     radial-gradient(900px 700px at 90% 95%, rgba(239, 68, 68, 0.20), transparent 60%),
     radial-gradient(900px 700px at 5% 95%, rgba(34, 197, 94, 0.20), transparent 60%),
     radial-gradient(700px 500px at 50% 50%, rgba(245, 158, 11, 0.10), transparent 70%),
-    linear-gradient(160deg, #1b2153 0%, var(--bg) 55%, #1a1440 100%);
+    linear-gradient(160deg, var(--grad-top) 0%, var(--bg) 55%, var(--grad-bot) 100%);
   background-attachment: fixed;
   min-height: 100vh;
   color: var(--text);
@@ -104,6 +139,10 @@ body {
   background: rgba(20, 24, 64, 0.70);
   border-radius: 12px;
   backdrop-filter: blur(3px);
+  /* .board-wrap sets line-height: 0 to kill the canvas's inline gap; reset it
+     here or every overlay text block (run stats, badges, scores) inherits 0
+     and its rows collapse on top of each other. */
+  line-height: normal;
 }
 
 .overlay.hidden { display: none; }
@@ -186,12 +225,64 @@ body {
 
 .daily-tag.hidden { display: none; }
 
+/* Best-cascade-chain goal line on the overlay ("Best chain: ×N — can you beat
+   it?"). Lime accent so it reads as an achievement/goal, distinct from the
+   indigo daily status line above it. */
+.combo-tag {
+  margin: -8px auto 18px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: #a3e635;
+  line-height: 1.4;
+  max-width: 240px;
+}
+
+.combo-tag.hidden { display: none; }
+
+/* Pause-screen minimap — a small, non-interactive snapshot of the live board so
+   a player returning from a break can re-read the situation before resuming.
+   Rendered fresh each time the pause overlay is shown (read-only), and hidden on
+   the start / game-over overlays. See renderPauseMinimap() in game.js. */
+.minimap {
+  margin: -6px auto 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+
+.minimap.hidden { display: none; }
+
+.minimap canvas {
+  width: 100px;
+  height: 180px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--board-top, #1a1f4a);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.minimap-cap {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .overlay-actions {
   display: flex;
   gap: 10px;
   justify-content: center;
   flex-wrap: wrap;
 }
+
+/* The toggled action buttons (Share result, Daily/Endless) carry `hidden` when
+   they should not show. The other `.hidden` rules in this file are each AND-ed
+   with a specific class, so a bare `.hidden` on these <button>s needs its own
+   rule — without it they would render in every overlay state. */
+.overlay-actions button.hidden { display: none; }
 
 /* ------------------------- High-score name entry --------------------- */
 .name-form {
@@ -363,6 +454,62 @@ body {
   display: inline-block;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
+
+/* ------------------------- Achievement badges ------------------------ */
+.badges-panel {
+  margin: 0 auto 18px;
+  width: min(300px, 100%);
+}
+
+.badges-panel.hidden { display: none; }
+
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 4px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.02);
+  text-align: center;
+}
+
+.badge-icon {
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.badge-name {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1.15;
+  color: var(--muted);
+}
+
+/* Earned: full-strength icon, fuchsia accent border + name (matches the
+   on-board "badge unlocked" banner colour). */
+.badge.earned {
+  border-color: rgba(232, 121, 249, 0.55);
+  background: rgba(232, 121, 249, 0.1);
+}
+
+.badge.earned .badge-name { color: #f0abfc; }
+
+/* Locked: dimmed, dashed, a padlock stands in for the icon. */
+.badge.locked {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+.badge.locked .badge-icon { opacity: 0.8; }
 
 /* Secondary / ghost button (Study on the overlay, Quiz toggle in study). */
 .btn-ghost,
@@ -606,6 +753,217 @@ body {
 .card-answer b { font-size: 14px; font-weight: 800; color: var(--text); line-height: 1.15; }
 .card-answer small { font-size: 11px; color: var(--muted); line-height: 1.25; }
 
+/* ----------------------------- Settings ------------------------------ */
+.settings-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  line-height: normal;
+  background: rgba(7, 10, 18, 0.82);
+  backdrop-filter: blur(4px);
+}
+
+.settings-modal.hidden { display: none; }
+
+.settings-panel {
+  width: min(460px, 100%);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, rgba(27, 36, 56, 0.96), rgba(16, 22, 37, 0.96));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  animation: pop-in 220ms cubic-bezier(0.17, 0.84, 0.44, 1.1) both;
+}
+
+.settings-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-top h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  background: linear-gradient(100deg, #fff 10%, #cbd6ef 45%, var(--accent) 120%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.settings-top #settings-back {
+  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  color: #211a05;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(251, 191, 36, 0.22);
+  transition: filter 120ms ease, transform 80ms ease;
+}
+
+.settings-top #settings-back:hover { filter: brightness(1.07); }
+.settings-top #settings-back:active { transform: translateY(1px) scale(0.98); }
+.settings-top #settings-back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.settings-body {
+  padding: 8px 22px 20px;
+  overflow-y: auto;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.set-row:last-child { border-bottom: 0; }
+
+.set-text { display: flex; flex-direction: column; gap: 3px; }
+
+.set-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.set-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+  max-width: 260px;
+}
+
+/* On / Off switch button. */
+.toggle {
+  flex: none;
+  min-width: 58px;
+  padding: 9px 16px;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: filter 120ms ease, transform 80ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.toggle:hover { filter: brightness(1.12); border-color: var(--accent); }
+.toggle:active { transform: translateY(1px) scale(0.97); }
+.toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.toggle.on {
+  color: #211a05;
+  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(251, 191, 36, 0.2);
+}
+
+/* Starting-level stepper: − value + */
+.stepper {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stepper button {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: filter 120ms ease, transform 80ms ease, border-color 120ms ease;
+}
+
+.stepper button:hover:not(:disabled) { filter: brightness(1.14); border-color: var(--accent); }
+.stepper button:active:not(:disabled) { transform: translateY(1px) scale(0.96); }
+.stepper button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stepper button:disabled { opacity: 0.4; cursor: default; }
+
+.stepper b {
+  min-width: 26px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* Board-theme segmented control: a small group of mutually-exclusive buttons,
+   the active one highlighted like the On toggle. */
+.segmented {
+  flex: none;
+  display: inline-flex;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.segmented button {
+  padding: 8px 13px;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: filter 120ms ease, transform 80ms ease, color 120ms ease, background 120ms ease;
+}
+
+.segmented button:first-child { border-left: 0; }
+.segmented button:hover { filter: brightness(1.12); color: var(--text); }
+.segmented button:active { transform: translateY(1px) scale(0.97); }
+.segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.segmented button.active {
+  color: #211a05;
+  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  box-shadow: 0 4px 12px rgba(251, 191, 36, 0.2);
+}
+
+/* The gear button on the overlay matches the other ghost buttons but is square. */
+#overlay-settings-btn {
+  padding: 11px 14px;
+  font-size: 17px;
+  line-height: 1;
+}
+
 /* ------------------------------ Sidebar ------------------------------ */
 .side {
   width: 272px;
@@ -816,6 +1174,64 @@ body.has-vibrate #vibe-btn { display: flex; }
 
 .preview .label { margin-bottom: 8px; }
 
+/* First-play coachmarks — one-time onboarding bubbles that point at the Hold
+   slot and the Next queue (see coachmarks.js). Absolutely positioned so they
+   never shift the layout (the mobile one-screen grid is unaffected); they sit
+   just below their panel with a small pointer up at it, and fade in. There is
+   no global `.hidden` rule, so each needs its own. */
+.preview-hold,
+.preview-next { position: relative; }
+
+.coachmark {
+  position: absolute;
+  top: calc(100% + 9px);
+  z-index: 30;
+  width: max-content;
+  max-width: min(240px, 60vw);
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #1a1205;
+  background: linear-gradient(180deg, #fde68a, var(--accent));
+  border: 1px solid var(--accent-2);
+  border-radius: 9px;
+  box-shadow: 0 8px 22px rgba(10, 12, 30, 0.45);
+  pointer-events: none;      /* purely informational — never blocks a click */
+  animation: coach-in 260ms cubic-bezier(0.17, 0.84, 0.44, 1) both;
+}
+.coachmark.hidden { display: none; }
+.coachmark b { font-weight: 800; }
+
+/* Pointer triangle aimed up at the panel the bubble belongs to. */
+.coachmark::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  width: 11px;
+  height: 11px;
+  background: #fde68a;
+  border-left: 1px solid var(--accent-2);
+  border-top: 1px solid var(--accent-2);
+  transform: translateY(5px) rotate(45deg);
+}
+
+/* Hold bubble anchors to the left edge; Next bubble to the right — so each
+   opens inward over the board rather than off the side of the window. */
+#coach-hold { left: 0; }
+#coach-hold::before { left: 18px; }
+#coach-next { right: 0; }
+#coach-next::before { right: 18px; }
+
+/* The Hold tip reads "Press C" on desktop and "Tap Hold" on touch devices. */
+.coachmark .cm-touch { display: none; }
+body.has-touch .coachmark .cm-key { display: none; }
+body.has-touch .coachmark .cm-touch { display: inline; }
+
+@keyframes coach-in {
+  0%   { opacity: 0; transform: translateY(-6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
 #hold,
 #next {
   display: block;
@@ -988,6 +1404,96 @@ body.has-touch .gamepad { display: flex; }
   padding-left: 22px;
 }
 
+/* --------------------- Colourblind continent markers ----------------- */
+/* Fixed per-continent shapes (Settings › Colourblind markers, default off).
+   Drawn on each merged country tile by the canvas, and mirrored here beside the
+   legend rows and the presence strip. Always present in the DOM but hidden
+   unless the body carries .cb-markers (settings.js toggles it), so the option
+   flips instantly without rebuilding the legend. The shape is filled with the
+   row's continent hue (set via --hue on the row) with a faint outline. */
+.cont-marker,
+.pres-marker {
+  display: none;
+  flex: none;
+  fill: var(--hue, currentColor);
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 1;
+}
+
+.cont-marker { width: 15px; height: 15px; }
+.pres-marker { width: 13px; height: 13px; }
+
+body.cb-markers .cont-marker,
+body.cb-markers .pres-marker { display: inline-block; }
+
+/* ----------------------- Continent presence strip -------------------- */
+/* A thin, opt-in (Settings › Continent strip, default off), read-only live
+   count of each continent's country tiles on the board — see game.js
+   renderPresenceStrip(). Desktop only; hidden on phones below. */
+.presence {
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--asia);
+  border-radius: var(--radius);
+  padding: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* No global `.hidden` rule exists in this file (see note above), so the strip
+   needs its own — without it the opt-in panel would show (empty) by default. */
+.presence.hidden { display: none; }
+
+.presence .label { margin-bottom: 9px; }
+
+#presence-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pres-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 9px;
+  border-left: 4px solid var(--hue, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--hue, transparent) 14%, transparent);
+  font-size: 13.5px;
+}
+
+.pres-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.pres-name {
+  flex: 1;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pres-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+/* Three-plus country tiles: a continent clear is one adjacency away. */
+.pres-row.near {
+  background: color-mix(in srgb, var(--hue, transparent) 26%, transparent);
+}
+
+.pres-row.near .pres-count {
+  color: var(--text);
+  text-shadow: 0 0 10px var(--hue);
+}
+
 /* ---------------------------- Responsive ----------------------------- */
 /* Mid widths: keep three columns, just narrower side panels. */
 @media (max-width: 1180px) {
@@ -1074,6 +1580,7 @@ body.has-touch .gamepad { display: flex; }
   .mode-tag,
   .chainbar,
   .controls,
+  .presence,
   .legend { display: none; }
 
   /* Slim score bar across the top. */
@@ -1158,6 +1665,12 @@ body.has-touch .gamepad { display: flex; }
    narrow non-touch window gives the board the full height instead. */
 @media (max-width: 860px) and (pointer: coarse) { .game { --pad-h: 126px; } }
 @media (max-width: 860px) { body.has-touch .game { --pad-h: 126px; } }
+
+/* On a phone the Hold / Next flanks are tiny; keep the coachmark bubbles
+   compact and sitting just below so they stay readable over the board edge. */
+@media (max-width: 860px) {
+  .coachmark { top: calc(100% + 6px); max-width: 46vw; font-size: 11px; padding: 7px 9px; }
+}
 
 /* Respect the OS "reduce motion" setting for all CSS animation. */
 @media (prefers-reduced-motion: reduce) {
