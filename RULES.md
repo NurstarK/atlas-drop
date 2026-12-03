@@ -140,10 +140,24 @@ changes.
 
 ## 3. Locking a piece
 
-A piece **locks** when it can no longer move down — either gravity, a soft drop,
-or a hard drop tries to push it into the floor or onto settled tiles. Every
-filled cell is written to the board as a **city tile**. If any part of the piece
-locks **above the top of the board** (row < 0), the game ends (top-out).
+A piece **locks** when it can no longer move down. Every filled cell is written
+to the board as a **city tile**. If any part of the piece locks **above the top
+of the board** (row < 0), the game ends (top-out).
+
+**Lock delay** (on by default; **Settings › Lock delay**, section 14): when a
+piece comes to rest on the stack it is **not** locked at once — it gets a short
+grace window (about half a second) before it locks, so you can still slide or
+rotate it into a merge slot at the last moment. Each **move or rotation while it
+is resting refreshes the window** ("move reset"), but only **15 times per piece**,
+so a piece can never be stalled forever. The **↓ soft drop** does not force a
+lock while the grace is running — it only speeds the fall while the piece is
+still airborne. A **hard drop** (Space) ignores the grace and locks immediately.
+Turn lock delay **off** for the classic feel: a piece then locks the instant it
+can no longer move down (and ↓ at the floor locks it at once).
+
+Lock delay changes **timing only** — never the board, the scoring, the piece
+sequence, or the top-out/cascade rules — so a Daily Challenge plays out the same
+pieces for everyone regardless of the setting.
 
 After a lock, the board is **resolved** (section 5). Then the piece at the
 **head** of the Next queue becomes the current piece and a fresh piece is
@@ -309,8 +323,8 @@ pass that produced them (section 5).
 
 | Action | Points |
 | --- | --- |
-| Soft drop (↓) | +1 per cell dropped |
-| Hard drop (Space) | +1 per cell fallen |
+| Soft drop (↓) | +1 per row dropped |
+| Hard drop (Space) | +2 per row fallen |
 | Automatic gravity drop | 0 |
 | Trade route (row clear) | (40 × tiles + 60 × distinct countries) × (1 + 0.5 × (rows − 1)) |
 | City merge | 250 × group size |
@@ -399,8 +413,8 @@ pass that produced them (section 5).
 | --- | --- |
 | ← / → | Move left / right |
 | ↑ or X | Rotate (clockwise, rotate-if-fits) |
-| ↓ | Soft drop (+1 point per cell) |
-| Space | Hard drop (+1 point per cell) |
+| ↓ | Soft drop (+1 point per row) |
+| Space | Hard drop (+2 points per row) |
 | C | Hold / swap piece (section 1a) |
 | P | Pause / resume |
 | R | Restart |
@@ -616,6 +630,7 @@ and never disturbs the game underneath.
 | **Type accents** | On | Draw a faint, fixed per-**shape** colour bar under each piece in the **Hold** / **Next** previews, so the upcoming shapes read at a glance even when their country colours are close. Purely cosmetic — the cells keep their country colour. |
 | **Level-up effects** | On | Play the **LEVEL N** banner, the board-edge flash, and the short chime each time you reach a new level (section 6). Purely cosmetic / audio. |
 | **Resume countdown** | On | Show a **"3 · 2 · 1"** count over a frozen board when you unpause, holding the piece until "go", before gravity resumes (section 8). Treated as paused time. |
+| **Lock delay** | On | Give a resting piece a short grace window before it locks, with a capped move-reset, so you can slide or rotate it into a merge slot at the last moment (section 3). Off = instant lock on landing. Timing only — Daily stays deterministic. |
 | **Starting level** | 1 | Endless play may begin at level **1–10** (section 6). Applies to your **next** game. Daily always starts at level 1. |
 
 **Merge hint.** While a piece falls, the game looks ahead to where it would land

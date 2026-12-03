@@ -128,8 +128,11 @@ hint** (see below), the **grid lines**, the **continent strip** (see below),
 the **colourblind markers** (see below), the **new-player hints** (see below),
 the **type accents** (the per-shape
 colour bars under the Hold / Next preview pieces), the **level-up effects**
-(see below), and the **resume countdown** (a "3 · 2 · 1" pre-roll over a frozen
-board when you unpause, on by default — see below)
+(see below), the **resume countdown** (a "3 · 2 · 1" pre-roll over a frozen
+board when you unpause, on by default — see below), and the **lock delay**
+(a short grace window before a resting piece locks, with a capped move-reset, so
+you can still slide or rotate it into a merge slot at the last moment — on by
+default; see below)
 on or off, pick a **board theme** (see below), and set a **starting level (1–10)**
 for endless play so veterans can skip the slow open — it takes effect on your next
 game, and the Daily Challenge always starts at level 1 so its scores stay
@@ -293,6 +296,17 @@ Unpausing runs a brief **"3 · 2 · 1" resume countdown** over the frozen board
 (holding the piece until "go") so you're not dropped straight back into live
 gravity — it counts as paused time, so your run time and the Sprint clock aren't
 affected, and it can be switched off in **Settings › Resume countdown**.
+
+**Lock delay.** When a piece comes to rest on the stack it isn't locked at once —
+it gets a short grace window (about half a second) before locking, so you can
+still **slide or rotate it into a merge slot at the last moment**. Each move or
+rotation while it's resting refreshes the window, but only 15 times per piece, so
+nothing can be stalled forever; a **hard drop** always locks immediately. It's on
+by default — turn it off in **Settings › Lock delay** for an instant lock on
+landing. Lock delay changes timing only, never the scoring or the piece order, so
+a Daily Challenge plays the same pieces for everyone either way. A **soft drop**
+now scores **+1 per row** and a **hard drop** **+2 per row**, so decisive drops
+pay a little more.
 
 ## Layout & accessibility
 

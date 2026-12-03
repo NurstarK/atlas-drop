@@ -21,7 +21,17 @@ const MERGE_MIN = 4;             // >= 4 same-country cities merge into a countr
 const CONTINENT_MIN = 3;         // >= 3 same-continent countries clear
 const MERGE_SCORE = 250;         // x group size
 const CONTINENT_SCORE = 1000;    // x tiles cleared
-const SOFT_DROP_SCORE = 1;       // per cell of soft drop
+const SOFT_DROP_SCORE = 1;       // points per row a piece is soft-dropped (down held)
+const HARD_DROP_SCORE = 2;       // points per row a piece is hard-dropped (decisive play pays a touch more)
+
+// Lock delay (Settings › Lock delay, default on). When a piece comes to rest on
+// the stack it gets a short grace window before it locks, so a last-moment slide
+// or rotate into a merge slot is possible. Moving or rotating refreshes the
+// window ("move reset"), but only LOCK_RESET_MAX times per piece so it can never
+// be stalled forever. Pure timing — it touches no board/score/level/stream, so
+// cascades, top-out and Daily determinism are all unchanged.
+const LOCK_DELAY_MS = 500;       // grace before a resting piece locks
+const LOCK_RESET_MAX = 15;       // move/rotate refreshes allowed per piece
 
 // New-piece country weighting (see pickCountry). With a ~18-country roster,
 // uniform-random spawns made same-country clusters — and so the >=4 merge —
@@ -350,6 +360,11 @@ let resumeMs = 0;     // ms left on the resume countdown (0 = not counting). Set
                       // in togglePause when unpausing (if the setting is on);
                       // ticked down in loop(), which freezes gravity and the play
                       // clock while it is > 0; drawn as a big centred number.
+let grounded = false; // lock delay: is the current piece resting on the stack?
+                      // Set true on the frame it lands (tickGravity), cleared on a
+                      // new piece / when it falls again / when it finally locks.
+let lockMs = 0;       // ms left on the lock-delay grace while grounded (0 = n/a).
+let lockResets = 0;   // move/rotate refreshes used this piece (capped LOCK_RESET_MAX).
 
 const boardCanvas = document.getElementById("board");
 const bctx = boardCanvas.getContext("2d");
@@ -721,25 +736,55 @@ function collides(piece, offRow = 0, offCol = 0, shape = piece.shape) {
   return false;
 }
 
+// Lock delay is active when the Settings toggle is on (Settings may be absent in
+// a headless/test context — then treat it as on, matching the default).
+function lockDelayActive() {
+  return typeof Settings === "undefined" || Settings.lockDelay();
+}
+
+// Clear all lock-delay state — called whenever a new piece takes the board so a
+// fresh piece never inherits a stale grace window or reset count.
+function resetLockDelay() {
+  grounded = false;
+  lockMs = 0;
+  lockResets = 0;
+}
+
+// "Move reset": a successful move or rotation while the piece is resting refreshes
+// the grace window, up to LOCK_RESET_MAX times per piece so it can't be spun in
+// place forever. No-op when the piece is airborne or lock delay is off (then
+// `grounded` is never set, so this never fires). Timing only — no game state.
+function onPieceShifted() {
+  if (!grounded || lockResets >= LOCK_RESET_MAX) return;
+  lockResets += 1;
+  lockMs = LOCK_DELAY_MS;
+}
+
 function rotatePiece() {
   const newShape = rotateMatrix(current.shape);
   if (!collides(current, 0, 0, newShape)) {
     current.shape = newShape;
     current.codes = rotateMatrix(current.codes);
+    onPieceShifted();
   }
 }
 
 function move(dx) {
-  if (!collides(current, 0, dx)) current.col += dx;
+  if (!collides(current, 0, dx)) {
+    current.col += dx;
+    onPieceShifted();
+  }
 }
 
 function softDrop() {
   if (!collides(current, 1, 0)) {
     current.row += 1;
     score += SOFT_DROP_SCORE;
-  } else {
-    lockAndAdvance();
+  } else if (!lockDelayActive()) {
+    lockAndAdvance();   // lock delay off: ↓ at the floor locks at once (classic feel)
   }
+  // Lock delay on + resting: ↓ doesn't force a lock — the grace window (loop)
+  // decides, so soft drop can't be used to skip the last-moment slide window.
   dropCounter = 0;
 }
 
@@ -749,7 +794,7 @@ function hardDrop() {
     current.row += 1;
     dist += 1;
   }
-  score += dist * SOFT_DROP_SCORE;
+  score += dist * HARD_DROP_SCORE;
   Haptics.fire("harddrop");
   if (dist > 0) hardDropImpact(dist);   // visual slam — overlay-only, read-only
   lockAndAdvance();
@@ -842,6 +887,7 @@ function lockAndAdvance() {
   if (sprint && !gameOver && score >= SPRINT_GOAL) { winSprint(); return; }
   current = shiftQueue();
   holdUsed = false;        // a fresh piece is in play — the hold slot reopens
+  resetLockDelay();        // fresh piece: no inherited grace window / reset count
   // Guard on !gameOver so a lock that already overflowed (goSnapPiece = null)
   // isn't overwritten here; the new piece is only the cause when it can't spawn.
   if (!gameOver && collides(current)) {
@@ -868,6 +914,7 @@ function holdPiece() {
   hold = stash;
   holdUsed = true;
   dropCounter = 0;
+  resetLockDelay();         // the swapped-in piece starts fresh (no inherited grace)
   Coachmarks.dismiss();     // the player used Hold — the onboarding hint has done its job
   drawQueue();
   drawHold();
@@ -2482,11 +2529,7 @@ function loop(time = 0) {
       // is idempotent, so firing it here and at a lock the same frame is harmless.
       winSprint();
     } else {
-      dropCounter += delta;
-      if (dropCounter > dropInterval) {
-        softDropGravity();
-        dropCounter = 0;
-      }
+      tickGravity(delta);
       // Endless: catch the score crossing the high-score line via soft-drop
       // points too (merge/row crossings are caught at the lock). One-shot.
       checkHighScorePass();
@@ -2498,7 +2541,34 @@ function loop(time = 0) {
   requestAnimationFrame(loop);
 }
 
-// Gravity tick (no soft-drop score).
+// One frame of gravity, with lock delay folded in. When lock delay is on
+// (default) and the piece is resting on the stack, the grace window counts down
+// instead of gravity — the piece only locks when the window expires — so a player
+// can slide or rotate it into a merge slot at the last moment (onPieceShifted
+// refreshes the window, capped). When lock delay is off, or the piece is still
+// airborne, this is exactly the old gravity: accumulate time and drop a row (or
+// lock, via softDropGravity) when the interval elapses. Timing only — it never
+// touches the board, score, events, level or the seeded piece stream, so
+// cascades, top-out and Daily determinism are unchanged.
+function tickGravity(delta) {
+  if (lockDelayActive() && collides(current, 1, 0)) {
+    if (!grounded) { grounded = true; lockMs = LOCK_DELAY_MS; }   // just landed
+    lockMs -= delta;
+    dropCounter = 0;                       // no gravity accrues while resting
+    if (lockMs <= 0) { grounded = false; lockAndAdvance(); }
+    return;
+  }
+  grounded = false;                        // airborne again, or lock delay off: fall
+  dropCounter += delta;
+  if (dropCounter > dropInterval) {
+    softDropGravity();
+    dropCounter = 0;
+  }
+}
+
+// Gravity tick (no soft-drop score). With lock delay on, this is only ever reached
+// while the piece is airborne (tickGravity routes a resting piece to the grace
+// window), so the collide-below branch locks only when lock delay is off.
 function softDropGravity() {
   if (!collides(current, 1, 0)) {
     current.row += 1;
@@ -2942,6 +3012,7 @@ function newGame() {
   gameOver = false;
   sprintWon = false;
   resumeMs = 0;              // a fresh/restarted run never opens with a countdown
+  resetLockDelay();          // no grace window carried into a fresh run
   dropCounter = 0;
   lastTime = 0;
   dropInterval = Math.max(MIN_DROP_MS, BASE_DROP_MS - (level - 1) * DROP_STEP_MS);
