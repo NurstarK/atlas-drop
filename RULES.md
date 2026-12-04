@@ -202,6 +202,22 @@ always **orthogonal** (4-connected: up/down/left/right — never diagonal).
 - **Score:** `1000 × tiles cleared` (before the cascade multiplier). The total is
   summed across every qualifying continent group resolved in that pass.
 
+### Merge-ready pulse (a read-only "one more here" cue)
+
+While you play, the board quietly points out groups that are **one tile short of
+a clear**, so you can spot the opportunity without counting by eye:
+
+- **3 orthogonally-connected city tiles of the same country** (one short of the
+  rule B merge) get a faint, slow-breathing outline in that **country's colour**.
+- **2 orthogonally-adjacent country tiles of the same continent** (one short of
+  the rule C clear) get a fainter pulse in that **continent's hue**.
+
+This is purely a view aid: it reads the settled board each frame and only draws —
+it never changes the board, the score, the level, or what falls next. It is kept
+deliberately **much subtler** than the active **Merge hint** (§14), which lights
+up the *current piece's* landing cells, so the two never compete. Turn it off
+under **Settings › Merge-ready pulse** (it is on by default).
+
 ---
 
 ## 5. Gravity and cascades
@@ -611,7 +627,7 @@ recorded — it never changes the rules, scoring, or mechanics above.
 ## 14. Settings
 
 A small **Settings** overlay opens from the **⚙** gear button next to **Study**
-on the start, pause, and game-over overlays. It holds eleven options, all
+on the start, pause, and game-over overlays. It holds the options below, all
 remembered in `localStorage` (so they survive reloads; if storage is blocked,
 for example on a `file://` page, the game still plays and just doesn't remember
 them). Close it with **Back** or the **Esc** key — like Study, it layers on top
@@ -622,6 +638,7 @@ and never disturbs the game underneath.
 | **Ghost piece** | On | Show (or hide) the dashed landing-position outline. |
 | **Next-piece ghost** | Off | Add a fainter second outline showing where the **next** queued piece would land on the board as it stands now, so you can plan a move ahead. Read-only; hidden when it would overlap the active piece. See section 1. |
 | **Merge hint** | On | Glow the piece's landing cells when a hard drop *right now* would complete a city merge (rule B) — or cascade into a continent clear (rule C). See below. |
+| **Merge-ready pulse** | On | Faintly outline any **settled** group one tile short of a clear — 3 same-country cities, or 2 same-continent country tiles — so "one more here" reads at a glance. Read-only and subtler than the Merge hint. See section 4. |
 | **Grid lines** | On | Show (or hide) the faint lines between board cells (the board background is unchanged either way). |
 | **Continent strip** | Off | *Desktop only.* Show a live, read-only count of each continent's **country tiles** on the board, so you can see which continent is near a continent clear. See below. |
 | **Colourblind markers** | Off | Draw a fixed **shape** per continent on each merged **country tile** (and beside the legend and presence rows) so continents read without relying on hue. See below. |
@@ -648,6 +665,17 @@ opportunity appears — a nudge to look. It fires only on the change *into* a
 continent hint, not every frame and never for the plain country-colour merge
 glow, and it follows the music **mute** toggle (M). Turning the Merge hint option
 off silences it along with the glow.
+
+**Merge-ready pulse.** Where the Merge hint reacts to the *current piece*, the
+merge-ready pulse watches the **settled board**: it faintly, slowly breathes an
+outline around any group that is one tile short of a clear — 3 orthogonally
+connected same-country city tiles (in the country's colour), or 2 adjacent
+same-continent country tiles (in the continent's hue) — so you can see "one more
+here" at a glance. It is a pure read of the board each frame (it never touches the
+board, score, level, or what falls next) and is drawn deliberately **much weaker**
+than the Merge hint — thinner line, lower opacity, a smaller glow, no fill, and a
+slower breath — so the two cues never compete. It defaults **on**; turn it off
+here if you'd rather read the board unaided. See section 4.
 
 **Continent strip.** A thin panel that appears under the country legend on the
 right sidebar (desktop only — the phone one-screen layout has no room for it, so

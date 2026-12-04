@@ -124,7 +124,7 @@ A **⚙** gear button next to **Study** on the overlays opens a small **Settings
 panel. Toggle the **ghost piece** (the landing-position outline), the
 **next-piece ghost** (a fainter second outline showing where the *next* queued
 piece would land, **off** by default — a plan-ahead aid), the **merge
-hint** (see below), the **grid lines**, the **continent strip** (see below),
+hint** (see below), the **merge-ready pulse** (see below), the **grid lines**, the **continent strip** (see below),
 the **colourblind markers** (see below), the **new-player hints** (see below),
 the **type accents** (the per-shape
 colour bars under the Hold / Next preview pieces), the **level-up effects**
@@ -140,6 +140,17 @@ comparable. Every choice is remembered locally (no account, no network); the
 toggles only change what's drawn and the starting level only changes where an
 endless game begins — nothing about the rules or scoring. Close it with **Back**
 or **Esc**.
+
+The **merge-ready pulse** (**on** by default) is a quiet, always-on board cue:
+it faintly, slowly outlines any **settled** group that is one tile short of a
+clear — 3 orthogonally connected same-country city tiles (in the country's
+colour), or 2 adjacent same-continent country tiles (in the continent's hue) —
+so "one more here" reads at a glance. Where the *merge hint* lights up the
+current piece's landing cells, this watches the board you've already built; it
+is drawn much more subtly than the merge hint (thinner, fainter, a smaller glow,
+no fill) so the two never compete. It only reads the board each frame and draws —
+it never touches the board, score, level, or what falls next. Turn it off here if
+you'd rather read the board unaided.
 
 The **continent strip** (desktop only, **off** by default) adds a thin panel
 under the country legend that lists, for each continent with merged **country

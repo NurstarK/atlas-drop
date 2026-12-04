@@ -11,6 +11,10 @@
                       players who want to plan a move ahead.
      • Merge hint   — glow the landing cells when a hard drop right now would
                       complete a city merge (or cascade into a continent clear).
+     • Merge-ready pulse — (default ON) a quiet always-on outline on any settled
+                      group one tile short of a clear (3 same-country cities, or
+                      2 same-continent country tiles), so "one more here" reads at
+                      a glance. Subtler than the merge hint; read-only.
      • Grid lines   — show (or hide) the faint lines between board cells.
      • Continent strip — (desktop only, default OFF) show a live count of each
                       continent's country tiles on the board so a player can see
@@ -50,7 +54,7 @@ window.Settings = (function () {
   const KEY = "atlasdrop.settings";
   const MIN_LEVEL = 1;
   const MAX_LEVEL = 10;
-  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, grid: true, presence: false, cbMarkers: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, lockDelay: true, startLevel: 1 };
+  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, mergeReady: true, grid: true, presence: false, cbMarkers: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, lockDelay: true, startLevel: 1 };
 
   // Round and clamp an arbitrary value to a valid starting level (1–10).
   function clampLevel(n) {
@@ -62,7 +66,7 @@ window.Settings = (function () {
   // Read persisted settings, tolerating missing / corrupt / partial / legacy
   // JSON — any field that is absent or the wrong type falls back to its default.
   function load() {
-    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, grid: DEFAULTS.grid, presence: DEFAULTS.presence, cbMarkers: DEFAULTS.cbMarkers, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, lockDelay: DEFAULTS.lockDelay, startLevel: DEFAULTS.startLevel };
+    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, mergeReady: DEFAULTS.mergeReady, grid: DEFAULTS.grid, presence: DEFAULTS.presence, cbMarkers: DEFAULTS.cbMarkers, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, lockDelay: DEFAULTS.lockDelay, startLevel: DEFAULTS.startLevel };
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -71,6 +75,7 @@ window.Settings = (function () {
           if (typeof p.ghost === "boolean") s.ghost = p.ghost;
           if (typeof p.nextGhost === "boolean") s.nextGhost = p.nextGhost;
           if (typeof p.mergeHint === "boolean") s.mergeHint = p.mergeHint;
+          if (typeof p.mergeReady === "boolean") s.mergeReady = p.mergeReady;
           if (typeof p.grid === "boolean") s.grid = p.grid;
           if (typeof p.presence === "boolean") s.presence = p.presence;
           if (typeof p.cbMarkers === "boolean") s.cbMarkers = p.cbMarkers;
@@ -107,6 +112,7 @@ window.Settings = (function () {
   const ghostBtn = hasDoc ? document.getElementById("set-ghost") : null;
   const nextGhostBtn = hasDoc ? document.getElementById("set-nextghost") : null;
   const mergeBtn = hasDoc ? document.getElementById("set-mergehint") : null;
+  const mergeReadyBtn = hasDoc ? document.getElementById("set-mergeready") : null;
   const gridBtn = hasDoc ? document.getElementById("set-grid") : null;
   const presenceBtn = hasDoc ? document.getElementById("set-presence") : null;
   const cbMarkersBtn = hasDoc ? document.getElementById("set-cbmarkers") : null;
@@ -131,6 +137,7 @@ window.Settings = (function () {
     reflectToggle(ghostBtn, state.ghost);
     reflectToggle(nextGhostBtn, state.nextGhost);
     reflectToggle(mergeBtn, state.mergeHint);
+    reflectToggle(mergeReadyBtn, state.mergeReady);
     reflectToggle(gridBtn, state.grid);
     reflectToggle(presenceBtn, state.presence);
     reflectToggle(cbMarkersBtn, state.cbMarkers);
@@ -150,6 +157,7 @@ window.Settings = (function () {
   function setGhost(on) { state.ghost = !!on; save(); reflect(); }
   function setNextGhost(on) { state.nextGhost = !!on; save(); reflect(); }
   function setMergeHint(on) { state.mergeHint = !!on; save(); reflect(); }
+  function setMergeReady(on) { state.mergeReady = !!on; save(); reflect(); }
   function setGrid(on) { state.grid = !!on; save(); reflect(); }
   function setPresence(on) { state.presence = !!on; save(); reflect(); }
   function setCbMarkers(on) { state.cbMarkers = !!on; save(); reflect(); }
@@ -189,6 +197,7 @@ window.Settings = (function () {
   if (ghostBtn) ghostBtn.addEventListener("click", () => setGhost(!state.ghost));
   if (nextGhostBtn) nextGhostBtn.addEventListener("click", () => setNextGhost(!state.nextGhost));
   if (mergeBtn) mergeBtn.addEventListener("click", () => setMergeHint(!state.mergeHint));
+  if (mergeReadyBtn) mergeReadyBtn.addEventListener("click", () => setMergeReady(!state.mergeReady));
   if (gridBtn) gridBtn.addEventListener("click", () => setGrid(!state.grid));
   if (presenceBtn) presenceBtn.addEventListener("click", () => setPresence(!state.presence));
   if (cbMarkersBtn) cbMarkersBtn.addEventListener("click", () => setCbMarkers(!state.cbMarkers));
@@ -212,6 +221,7 @@ window.Settings = (function () {
     ghost: () => state.ghost,
     nextGhost: () => state.nextGhost,
     mergeHint: () => state.mergeHint,
+    mergeReady: () => state.mergeReady,
     grid: () => state.grid,
     presence: () => state.presence,
     cbMarkers: () => state.cbMarkers,

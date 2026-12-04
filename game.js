@@ -1652,6 +1652,59 @@ function drawMergeHint(hint) {
   bctx.restore();
 }
 
+// Merge-ready pulse — an always-on, read-only board cue (Settings › Merge-ready
+// pulse, default on). Unlike the merge hint (which follows the CURRENT piece's
+// landing cells), this scans the SETTLED board for groups that are exactly one
+// tile short of a clear, so a player spots "one more here" without hovering:
+//   • 3 orthogonally-connected same-country CITY tiles (one short of the >=4
+//     city merge) — faint breathing outline in the country colour.
+//   • 2 orthogonally-adjacent COUNTRY tiles of the same continent (one short of
+//     the >=3 continent clear) — fainter pulse in the continent hue.
+// Read-only: it reuses the same findGroups the resolve step uses, against the
+// live board, and only returns cells to draw — it never touches board / score /
+// events / level. Bounded: two findGroups passes over the 216-cell board. A
+// settled board can never hold a >=4 city group or a >=3 country group (they
+// would already have resolved), so "exactly one short" is the near-miss set.
+function mergeReadyCells() {
+  const groups = [];
+  const cityGroups = findGroups(board, (t) => t && t.kind === "city", (t) => t.country)
+    .filter((g) => g.cells.length === MERGE_MIN - 1);
+  for (const g of cityGroups) {
+    const country = COUNTRIES[g.key];
+    groups.push({ cells: g.cells, color: country ? country.color : COLORS.countryBorder, continent: false });
+  }
+  const contGroups = findGroups(board, (t) => t && t.kind === "country", (t) => t.continent)
+    .filter((g) => g.cells.length === CONTINENT_MIN - 1);
+  for (const g of contGroups) {
+    const def = CONTINENTS[g.key];
+    groups.push({ cells: g.cells, color: def ? def.swatch : COLORS.countryBorder, continent: true });
+  }
+  return groups.length ? groups : null;
+}
+
+// Draw the merge-ready pulse: a quiet, slow-breathing thin outline on each
+// near-miss group. Kept much subtler than the active merge hint (lower alpha,
+// thinner stroke, smaller glow, no fill, a calmer/slower breath) so the two
+// never compete — this one just nudges, the merge hint commits. Overlay-only.
+function drawMergeReady(groups) {
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 420);   // slower, calmer than the merge hint
+  bctx.save();
+  bctx.setLineDash([]);
+  for (const grp of groups) {
+    bctx.globalAlpha = 0.11 + 0.12 * pulse;
+    bctx.lineWidth = grp.continent ? 2 : 1.5;
+    bctx.strokeStyle = grp.color;
+    bctx.shadowColor = grp.color;
+    bctx.shadowBlur = (grp.continent ? 7 : 5) * (0.5 + 0.5 * pulse);
+    for (const [r, c] of grp.cells) {
+      if (r < 0) continue;
+      roundedPath(bctx, c * CELL + 4, r * CELL + 4, CELL - 8, CELL - 8, 4);
+      bctx.stroke();
+    }
+  }
+  bctx.restore();
+}
+
 // Sprint on-board readout: the live timer (top-left) and score-vs-goal progress
 // (top-right). Overlay-only — drawn with a heavy dark stroke so it stays legible
 // over any tile a freshly-spawned piece might sit beneath. Shown only while a
@@ -1705,6 +1758,15 @@ function draw() {
     for (let c = 0; c < COLS; c++) {
       if (board[r][c]) drawTile(bctx, c * CELL, r * CELL, CELL, board[r][c]);
     }
+  }
+
+  // Merge-ready pulse — faintly outline settled groups one tile short of a clear.
+  // Drawn here (over the tiles but UNDER the ghost / active merge hint / piece) so
+  // it reads as a quiet background nudge and never competes with the active hint.
+  // Optional (Settings › Merge-ready pulse) and read-only; active play only.
+  if (started && !paused && !gameOver && Settings.mergeReady()) {
+    const ready = mergeReadyCells();
+    if (ready) drawMergeReady(ready);
   }
 
   if (!gameOver && current) {
