@@ -235,8 +235,11 @@ read-only picture — it changes nothing.
 Below those, a tiny **score-over-time sparkline** charts the *shape* of the run —
 whether it was a steady climb or a quiet stretch capped by a late cascade spike.
 Your score is sampled every couple of seconds of active play (paused time doesn't
-count), and the line ends on your final score. A run too short or flat to chart is
-simply left out. Like everything on this panel, it's read-only.
+count), and the line ends on your final score. Small coloured pips on the line mark
+where the big moments hit — **gold** for a continent clear, **orange** for a deep
+(×3+) cascade — so you can see *why* the curve jumped, and the chart is labelled with
+your final score and total time. A run too short or flat to chart is simply left out.
+Like everything on this panel, it's read-only.
 
 ## Best-chain record
 

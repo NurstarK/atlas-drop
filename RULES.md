@@ -416,7 +416,11 @@ pass that produced them (section 5).
     your final score. It is read-only — just a picture of the score you already
     earned — and, like the stats, appears only on game over (all three modes),
     never on pause or the start screen. A run too short or flat to chart (an
-    instant top-out, or no points scored) simply omits it.
+    instant top-out, or no points scored) simply omits it. Small coloured **pips**
+    on the line mark where the big moments landed: a **gold** pip where a continent
+    clear happened, an **orange** pip where a deep (×3+) cascade chain hit — so the
+    curve shows *why* it spiked. The chart is labelled with your **final score**
+    (top-left) and the **total time** (bottom-right), so it reads as a real mini-chart.
 - The **high-score table** (section 12) is shown on the start and game-over
   screens, and a run that makes the top 10 is named on game over. The pause
   overlay stays clean — no table, no name entry.

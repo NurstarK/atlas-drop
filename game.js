@@ -479,13 +479,17 @@ function newStats() {
     rows: 0,            // rows removed by classic clears this run
     biggestMerge: 0,    // tiles in the single largest city merge
     deepestChain: 0,    // most scoring passes in one resolve (cascade depth)
+    deepChains: 0,      // count of resolves that reached a >=x3 cascade (recap pips)
     continentUse: {},   // city tiles placed, per continent -> most-used continent
     playMs: 0,          // accumulated active-play time (ms), paused time excluded
     segMs: 0,           // performance.now() at the start of the current play segment
     // Game-over run-recap sparkline: (active-play ms, score) samples taken at a
-    // low cadence during play. Seeded with the origin so a short run still draws a
-    // line; capped and down-sampled (see sampleRunScore) so a long run stays bounded.
-    scoreSamples: [{ t: 0, s: 0 }],
+    // low cadence during play. Each sample also carries the cumulative continent-
+    // clear count (c) and deep-chain count (k) at that instant, so the renderer can
+    // pip the line where the big moments landed (see renderRunRecapSparkline).
+    // Seeded with the origin so a short run still draws a line; capped and down-
+    // sampled (see sampleRunScore) so a long run stays bounded.
+    scoreSamples: [{ t: 0, s: 0, c: 0, k: 0 }],
     sampleStepMs: 2000, // ms of active play between samples; doubles on overflow
     lastSampleMs: 0,    // play-ms of the last sample taken
   };
@@ -1140,8 +1144,12 @@ function resolveBoard() {
     addEffect({ kind: "banner", text: `×${chainN} CHAIN`, color: CALLOUT.chain, size, dur: FX.bannerMs, delay: 120 });
   }
 
-  // Run-stats: remember this run's deepest cascade (scoring passes in one resolve).
-  if (stats && chainN > stats.deepestChain) stats.deepestChain = chainN;
+  // Run-stats: remember this run's deepest cascade (scoring passes in one resolve),
+  // and count the >=x3 cascades so the recap sparkline can pip where they landed.
+  if (stats) {
+    if (chainN > stats.deepestChain) stats.deepestChain = chainN;
+    if (chainN >= 3) stats.deepChains += 1;
+  }
 
   // Badge: a ×5 (or deeper) cascade chain in a single drop.
   if (chainN >= 5) awardBadge("chain-5");
@@ -2221,7 +2229,11 @@ function sampleRunScore(nowMs) {
   if (!stats) return;
   const t = stats.playMs + (nowMs - stats.segMs);   // live active-play ms
   if (t - stats.lastSampleMs < stats.sampleStepMs) return;
-  stats.scoreSamples.push({ t, s: score });
+  // Cumulative continent-clear / deep-chain counts ride along with each sample, so
+  // the recap renderer can pip the line wherever those counts jumped. Cumulative
+  // (not per-interval) means down-sampling needs no special merge: the delta
+  // between two surviving samples still captures every jump that fell between them.
+  stats.scoreSamples.push({ t, s: score, c: stats.continents, k: stats.deepChains });
   stats.lastSampleMs = t;
   if (stats.scoreSamples.length > SPARK_MAX) {
     stats.scoreSamples = stats.scoreSamples.filter((_, i) => i % 2 === 0);
@@ -2465,8 +2477,9 @@ function endGame() {
   // fires from live play (never while paused), so the current segment is open.
   if (stats) {
     stats.playMs += performance.now() - stats.segMs;
-    // A final sample so the recap sparkline ends exactly at the finishing score.
-    stats.scoreSamples.push({ t: stats.playMs, s: score });
+    // A final sample so the recap sparkline ends exactly at the finishing score,
+    // carrying the final continent-clear / deep-chain counts for a last pip.
+    stats.scoreSamples.push({ t: stats.playMs, s: score, c: stats.continents, k: stats.deepChains });
   }
 
   if (sprint) {
@@ -2799,12 +2812,52 @@ function renderRunRecapSparkline() {
   spctx.lineCap = "round";
   spctx.stroke();
 
-  // A dot at the finishing score.
+  // A dot at the finishing score. Drawn BEFORE the pips so that if the very last
+  // sample is itself a big moment (the common "late cascade spike" ending), its pip
+  // draws on top and stays visible, ringed by this slightly larger cyan dot.
   const last = pts[pts.length - 1];
   spctx.fillStyle = SPARK_LINE;
   spctx.beginPath();
   spctx.arc(xOf(last.t), yOf(last.s), 2.6, 0, Math.PI * 2);
   spctx.fill();
+
+  // Event pips: mark the points where the big moments landed, so the curve shows
+  // WHY it spiked, not just that it did. A sample gets a gold pip if the cumulative
+  // continent-clear count rose since the previous sample, else an orange pip if the
+  // deep-chain (>=x3 cascade) count rose. Continent wins when both jumped at once
+  // (the richer event). Counts are null-coalesced so an older cached sample without
+  // c/k simply draws no pip. Read-only: this only reads the samples already taken.
+  for (let i = 1; i < pts.length; i++) {
+    const dc = (pts[i].c || 0) - (pts[i - 1].c || 0);
+    const dk = (pts[i].k || 0) - (pts[i - 1].k || 0);
+    if (dc <= 0 && dk <= 0) continue;
+    const color = dc > 0 ? CALLOUT.continent : CALLOUT.chain;
+    const x = xOf(pts[i].t), y = yOf(pts[i].s);
+    spctx.beginPath();
+    spctx.arc(x, y, 2.4, 0, Math.PI * 2);
+    spctx.fillStyle = color;
+    spctx.fill();
+    spctx.lineWidth = 0.8;
+    spctx.strokeStyle = "rgba(2,6,23,0.75)";
+    spctx.stroke();
+  }
+
+  // Axis labels: the final score at the top-left, the total elapsed time at the
+  // bottom-right, so the sparkline reads as a real mini-chart. The curve climbs
+  // left-to-right, so these corners sit clear of it; a faint dark halo keeps them
+  // legible where they don't. Score never decreases, so sMax is the final score.
+  spctx.save();
+  spctx.shadowColor = "rgba(2,6,23,0.9)";
+  spctx.shadowBlur = 2;
+  spctx.fillStyle = "rgba(226,232,240,0.72)";
+  spctx.font = "600 9px system-ui, -apple-system, sans-serif";
+  spctx.textBaseline = "top";
+  spctx.textAlign = "left";
+  spctx.fillText(last.s.toLocaleString(), padX, 0);
+  spctx.textBaseline = "bottom";
+  spctx.textAlign = "right";
+  spctx.fillText(formatPlayTime(tMax), SPARK_W - padX, SPARK_H);
+  spctx.restore();
 
   if (el.overlaySparkline) el.overlaySparkline.classList.remove("hidden");
 }
