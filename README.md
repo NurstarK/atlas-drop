@@ -304,7 +304,12 @@ When you pause, the overlay shows a small **minimap** of the board — city tile
 in their country colour, merged country tiles as continent-hue dots, and the
 piece you were dropping outlined where it sat — so you can re-read the board
 after a break before resuming. It's a read-only snapshot (it changes nothing)
-and only appears on the pause overlay.
+and only appears on the pause overlay. Just below it, a quiet **"what's close"**
+line reads the board back to you — the continent closest to a clear ("N/3 country
+tiles") and the country closest to a merge ("N/4 cities"), the single most-advanced
+group of each — so you can spot your best move waiting without counting tiles by
+eye. It stays blank when nothing is close, and like the snapshot it only reports
+the board, never changes it.
 
 Unpausing runs a brief **"3 · 2 · 1" resume countdown** over the frozen board
 (holding the piece until "go") so you're not dropped straight back into live

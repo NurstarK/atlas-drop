@@ -365,6 +365,14 @@ pass that produced them (section 5).
     outlined where it sat — so after stepping away you can re-read the situation
     before resuming. It is a read-only snapshot drawn fresh each time you pause;
     it changes nothing and appears only on the pause overlay.
+  - **What's close:** below the snapshot the pause overlay adds a quiet "best
+    move waiting" line read live from the board — the **continent closest to a
+    clear** (its hue dot + "N/3 country tiles", "one more clears" when it's a
+    single adjacency away) and the **country closest to a merge** (its colour dot
+    + "N/4 cities", "one more merges" at three), picking the single most-advanced
+    group of each via the same connectivity check the clear rules use (section 2
+    and 3). It stays blank when nothing is at least two tiles along, so it never
+    nags. Read-only and pause-only — it reports the board, never changes it.
   - **Resume countdown:** when you unpause (**P**, the **⏸** button, or returning
     from an auto-pause), the board stays frozen while a large **"3 · 2 · 1"**
     counts down over it (about 0.6 s per number), then gravity resumes — so you

@@ -432,6 +432,8 @@ const el = {
   overlayCombo: document.getElementById("overlay-combo"),
   overlayShareBtn: document.getElementById("overlay-share-btn"),
   minimap: document.getElementById("overlay-minimap"),
+  practice: document.getElementById("overlay-practice"),
+  practiceRows: document.getElementById("practice-rows"),
   gameoverBoard: document.getElementById("overlay-gameover"),
   overlaySparkline: document.getElementById("overlay-sparkline"),
   modeTag: document.getElementById("mode-tag"),
@@ -2133,6 +2135,7 @@ function showOverlay(title, text, btnLabel) {
   if (el.overlayCombo) el.overlayCombo.classList.add("hidden");
   if (el.overlayShareBtn) el.overlayShareBtn.classList.add("hidden");
   if (el.minimap) el.minimap.classList.add("hidden");
+  if (el.practice) el.practice.classList.add("hidden");
   if (el.gameoverBoard) el.gameoverBoard.classList.add("hidden");
   if (el.overlaySparkline) el.overlaySparkline.classList.add("hidden");
   if (el.overlayModeBtn) el.overlayModeBtn.classList.add("hidden");
@@ -2732,6 +2735,69 @@ function renderPauseMinimap() {
   renderBoardSnapshot(mctx, miniCanvas, board, piece);
 }
 
+// Pause practice note: one quiet, read-only "best move waiting" coach on the
+// pause overlay, below the board snapshot. It reads the live board with the
+// same findGroups the resolve step uses and names the single most-advanced
+// near-miss of each kind — the continent closest to a >=3 clear (its hue dot +
+// "N/3 country tiles") and the country closest to a >=4 merge (its colour +
+// "N/4 cities") — so a returning player sees their best opportunity at a glance
+// without counting tiles by eye. READ-ONLY: it never touches board / score /
+// events / level (findGroups builds its own seen board; we only read sizes and
+// write our own DOM). A settled board can't hold a full group (it would have
+// resolved), so sizes top out at MERGE_MIN-1 / CONTINENT_MIN-1. Shown only on
+// pause (togglePause reveals it; showOverlay hides it for start / game over);
+// stays blank when nothing is 2+ tiles along, so it never nags with noise.
+function bestNearMiss() {
+  let country = null;    // { size, color, name } — largest same-country city cluster
+  for (const g of findGroups(board, (t) => t && t.kind === "city", (t) => t.country)) {
+    if (g.cells.length < 2 || g.cells.length >= MERGE_MIN) continue;
+    if (!country || g.cells.length > country.size) {
+      const def = COUNTRIES[g.key];
+      country = { size: g.cells.length, color: def ? def.color : COLORS.countryBorder, name: def ? def.name : g.key };
+    }
+  }
+  let continent = null;  // { size, color, name } — largest same-continent country-tile cluster
+  for (const g of findGroups(board, (t) => t && t.kind === "country", (t) => t.continent)) {
+    if (g.cells.length < 2 || g.cells.length >= CONTINENT_MIN) continue;
+    if (!continent || g.cells.length > continent.size) {
+      const def = CONTINENTS[g.key];
+      continent = { size: g.cells.length, color: def ? def.swatch : COLORS.countryBorder, name: def ? def.name : g.key };
+    }
+  }
+  return { country, continent };
+}
+
+function renderPracticeNote() {
+  if (!el.practice || !el.practiceRows) return;
+  const rows = el.practiceRows;
+  while (rows.firstChild) rows.removeChild(rows.firstChild);
+  const addRow = (color, label) => {
+    const row = document.createElement("div");
+    row.className = "practice-row";
+    row.style.setProperty("--hue", color);
+    const dot = document.createElement("span");
+    dot.className = "practice-dot";
+    const text = document.createElement("span");
+    text.className = "practice-text";
+    text.textContent = label;
+    row.appendChild(dot);
+    row.appendChild(text);
+    rows.appendChild(row);
+  };
+  const { country, continent } = bestNearMiss();
+  // Continent clears are the bigger prize, so list that first.
+  if (continent) {
+    const tail = continent.size === CONTINENT_MIN - 1 ? " — one more clears" : "";
+    addRow(continent.color, `${continent.name} · ${continent.size}/${CONTINENT_MIN} country tiles${tail}`);
+  }
+  if (country) {
+    const tail = country.size === MERGE_MIN - 1 ? " — one more merges" : "";
+    addRow(country.color, `${country.name} · ${country.size}/${MERGE_MIN} cities${tail}`);
+  }
+  if (!continent && !country) { el.practice.classList.add("hidden"); return; }
+  el.practice.classList.remove("hidden");
+}
+
 // Game-over replay: the board captured at the moment of top-out (see endGame),
 // with the piece that overflowed drawn on top, so the game-over overlay carries a
 // quiet "here's how it ended" picture beside the run stats. Reveals its wrapper
@@ -2875,6 +2941,8 @@ function togglePause() {
     // (no layout dependency), so render order is free; reveal it after rendering.
     renderPauseMinimap();
     if (el.minimap) el.minimap.classList.remove("hidden");
+    // A quiet read-only "best move waiting" coach below the snapshot (pause only).
+    renderPracticeNote();
     if (challenge) showDailyTag(`🗓 Daily · ${Daily.todayKey()} · ${dailyStatus()}`);
     else if (sprint) showDailyTag(`🏁 Sprint · ${formatPlayTime(stats ? stats.playMs : 0)} · ${score.toLocaleString()} / ${SPRINT_GOAL.toLocaleString()}`);
     Music.pause();
