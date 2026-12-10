@@ -1715,6 +1715,81 @@ function drawMergeReady(groups) {
   bctx.restore();
 }
 
+// True when the player has asked the OS for reduced motion. Used to swap any
+// animated cue for a static one. Guarded so it never throws in a headless/test
+// context (no window / no matchMedia) — there it reports false (full motion).
+function reducedMotion() {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+// Lock-delay grace cue — while a resting piece is still inside its lock-delay
+// grace window (grounded && lockMs > 0, and lock delay is on), draw a subtle,
+// overlay-only sign that it hasn't committed yet so a new player discovers the
+// last-moment slide/rotate: a thin "fuse" tick along each of the piece's bottom
+// cells that drains toward nothing as lockMs counts down (and refills on a
+// move-reset), in the piece's own country colour. Kept much fainter and thinner
+// than the merge-hint glow — a horizontal tick, not a cell outline — so the two
+// never compete. Respects prefers-reduced-motion: a static faint outline, no
+// drain, no breathing. Read-only — it reads only `current`/`grounded`/`lockMs`
+// and draws; it never touches board/score/events/level (same discipline as the
+// ghost, merge hint and impact FX).
+function drawLockDelayCue() {
+  if (!current) return;
+  const shape = current.shape;
+  const color = (COUNTRIES[current.country] || {}).color || COLORS.countryBorder;
+
+  if (reducedMotion()) {
+    // No animation: a faint static outline on each piece cell so the grace
+    // window is still discoverable without any motion.
+    bctx.save();
+    bctx.globalAlpha = 0.5;
+    bctx.lineWidth = 1.5;
+    bctx.strokeStyle = color;
+    for (let r = 0; r < shape.length; r++) {
+      for (let c = 0; c < shape[r].length; c++) {
+        if (!shape[r][c]) continue;
+        const br = current.row + r, bc = current.col + c;
+        if (br < 0) continue;
+        roundedPath(bctx, bc * CELL + 2, br * CELL + 2, CELL - 4, CELL - 4, 4);
+        bctx.stroke();
+      }
+    }
+    bctx.restore();
+    return;
+  }
+
+  // Draining fuse along the bottom edge of each "foot" (the lowest filled cell
+  // in each column of the piece). The tick shrinks from near the full cell width
+  // toward its centre as the grace window empties.
+  const frac = Math.max(0, Math.min(1, lockMs / LOCK_DELAY_MS));
+  const h = shape.length, w = shape[0].length;
+  bctx.save();
+  bctx.lineCap = "round";
+  bctx.lineWidth = 2.5;
+  bctx.strokeStyle = color;
+  bctx.shadowColor = color;
+  bctx.shadowBlur = 4;
+  bctx.globalAlpha = 0.72;
+  for (let c = 0; c < w; c++) {
+    let footR = -1;
+    for (let r = 0; r < h; r++) if (shape[r][c]) footR = r;
+    if (footR < 0) continue;
+    const br = current.row + footR, bc = current.col + c;
+    if (br < 0) continue;
+    const half = (CELL * 0.5 - 4) * frac;   // drains to 0 as lockMs -> 0
+    if (half <= 0.5) continue;
+    const cx = bc * CELL + CELL / 2;
+    const y = (br + 1) * CELL - 3;           // just inside the cell's bottom edge
+    bctx.beginPath();
+    bctx.moveTo(cx - half, y);
+    bctx.lineTo(cx + half, y);
+    bctx.stroke();
+  }
+  bctx.restore();
+}
+
 // Sprint on-board readout: the live timer (top-left) and score-vs-goal progress
 // (top-right). Overlay-only — drawn with a heavy dark stroke so it stays legible
 // over any tile a freshly-spawned piece might sit beneath. Shown only while a
@@ -1857,6 +1932,11 @@ function draw() {
         });
       }
     }
+    // Lock-delay grace cue — drawn last (over the piece) only while the piece is
+    // actually resting in its grace window. `grounded` is only ever set when lock
+    // delay is on, but gate on lockDelayActive() too so the setting-off path draws
+    // nothing. Overlay-only / read-only.
+    if (grounded && lockMs > 0 && lockDelayActive()) drawLockDelayCue();
   }
 
   // Over-board readouts (below any floating callouts): Sprint shows its

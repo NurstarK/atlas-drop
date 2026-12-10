@@ -155,6 +155,13 @@ still airborne. A **hard drop** (Space) ignores the grace and locks immediately.
 Turn lock delay **off** for the classic feel: a piece then locks the instant it
 can no longer move down (and ↓ at the floor locks it at once).
 
+While a piece is resting in its grace window, a faint **fuse cue** in the piece's
+own country colour runs along its bottom edge and **drains** as the window counts
+down (refilling whenever a move/rotate resets it) — a quiet sign that you can
+still slide it before it sticks. It is purely a visual overlay. If your system is
+set to **reduce motion**, the cue is shown as a static outline instead, with no
+draining animation.
+
 Lock delay changes **timing only** — never the board, the scoring, the piece
 sequence, or the top-out/cascade rules — so a Daily Challenge plays out the same
 pieces for everyone regardless of the setting.
@@ -659,7 +666,7 @@ and never disturbs the game underneath.
 | **Type accents** | On | Draw a faint, fixed per-**shape** colour bar under each piece in the **Hold** / **Next** previews, so the upcoming shapes read at a glance even when their country colours are close. Purely cosmetic — the cells keep their country colour. |
 | **Level-up effects** | On | Play the **LEVEL N** banner, the board-edge flash, and the short chime each time you reach a new level (section 6). Purely cosmetic / audio. |
 | **Resume countdown** | On | Show a **"3 · 2 · 1"** count over a frozen board when you unpause, holding the piece until "go", before gravity resumes (section 8). Treated as paused time. |
-| **Lock delay** | On | Give a resting piece a short grace window before it locks, with a capped move-reset, so you can slide or rotate it into a merge slot at the last moment (section 3). Off = instant lock on landing. Timing only — Daily stays deterministic. |
+| **Lock delay** | On | Give a resting piece a short grace window before it locks, with a capped move-reset, so you can slide or rotate it into a merge slot at the last moment (section 3). A faint draining **fuse cue** marks the window while it runs (static outline under reduced-motion). Off = instant lock on landing, no cue. Timing only — Daily stays deterministic. |
 | **Starting level** | 1 | Endless play may begin at level **1–10** (section 6). Applies to your **next** game. Daily always starts at level 1. |
 
 **Merge hint.** While a piece falls, the game looks ahead to where it would land

@@ -320,7 +320,11 @@ affected, and it can be switched off in **Settings › Resume countdown**.
 it gets a short grace window (about half a second) before locking, so you can
 still **slide or rotate it into a merge slot at the last moment**. Each move or
 rotation while it's resting refreshes the window, but only 15 times per piece, so
-nothing can be stalled forever; a **hard drop** always locks immediately. It's on
+nothing can be stalled forever; a **hard drop** always locks immediately. While
+the window runs, a faint **fuse cue** in the piece's own colour drains along its
+bottom edge (and refills on a move-reset) so you can *see* you still have a beat
+to slide it — shown as a static outline instead if your system prefers reduced
+motion. It's on
 by default — turn it off in **Settings › Lock delay** for an instant lock on
 landing. Lock delay changes timing only, never the scoring or the piece order, so
 a Daily Challenge plays the same pieces for everyone either way. A **soft drop**
