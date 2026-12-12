@@ -456,6 +456,16 @@ pass that produced them (section 5).
 | M | Mute / unmute music |
 | Esc | Close Study or Settings (when one is open) |
 
+**Key repeat (auto-shift).** Holding **← / →** moves the piece once, then — after
+a short delay (DAS, ~150 ms) — auto-repeats at a fast rate (ARR, ~40 ms) until you
+let go, so sliding a piece across the board is smooth instead of relying on the
+OS's own uneven key-repeat. Holding **↓** soft-drops at a steady rate (~40 ms per
+row) the same way. This is driven by the game's own clock, so the feel is the same
+on every machine, and it only ever performs the same moves the keys already do —
+it changes nothing about scoring, the piece sequence or the rules. It can be turned
+off in **Settings › Key repeat** (section 14), which falls back to one step per key
+press. (The touch pad has always had its own equivalent auto-repeat — see below.)
+
 While **Study** or **Settings** (section 14) is open it owns the keyboard:
 **Esc** closes it and every other key is ignored, so the game underneath never
 moves.
@@ -667,6 +677,7 @@ and never disturbs the game underneath.
 | **Level-up effects** | On | Play the **LEVEL N** banner, the board-edge flash, and the short chime each time you reach a new level (section 6). Purely cosmetic / audio. |
 | **Resume countdown** | On | Show a **"3 · 2 · 1"** count over a frozen board when you unpause, holding the piece until "go", before gravity resumes (section 8). Treated as paused time. |
 | **Lock delay** | On | Give a resting piece a short grace window before it locks, with a capped move-reset, so you can slide or rotate it into a merge slot at the last moment (section 3). A faint draining **fuse cue** marks the window while it runs (static outline under reduced-motion). Off = instant lock on landing, no cue. Timing only — Daily stays deterministic. |
+| **Key repeat** | On | Hold **← / →** to auto-shift the piece (a short delay, then a fast repeat — DAS/ARR) and hold **↓** for a steady soft drop, driven by the game's own clock for a consistent feel (section 9). Off = one step per key press (classic). Timing only — it changes no scoring, rule or piece sequence. |
 | **Starting level** | 1 | Endless play may begin at level **1–10** (section 6). Applies to your **next** game. Daily always starts at level 1. |
 
 **Merge hint.** While a piece falls, the game looks ahead to where it would land

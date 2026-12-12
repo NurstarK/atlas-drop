@@ -33,6 +33,17 @@ const HARD_DROP_SCORE = 2;       // points per row a piece is hard-dropped (deci
 const LOCK_DELAY_MS = 500;       // grace before a resting piece locks
 const LOCK_RESET_MAX = 15;       // move/rotate refreshes allowed per piece
 
+// Keyboard DAS/ARR auto-repeat (Settings › Key repeat, default on). A held
+// ← / → steps once on press, then — after a short DAS delay — auto-repeats at a
+// fast ARR cadence until keyup; a held ↓ soft-drops at a steady rate. Driven by
+// the loop clock (performance.now via the RAF delta), NOT the OS key-repeat, so
+// the feel is consistent across machines and composes with the pad's own DAS.
+// It only ever calls the same move()/softDrop() the keys already call — no new
+// game logic, nothing touching the board, score, events, level or seeded stream.
+const KEY_DAS_MS = 150;          // delay before a held ← / → starts auto-repeating
+const KEY_ARR_MS = 40;           // interval between auto-repeat steps once charged
+const KEY_SOFT_MS = 40;          // interval between soft-drop steps while ↓ is held
+
 // New-piece country weighting (see pickCountry). With a ~18-country roster,
 // uniform-random spawns made same-country clusters — and so the >=4 merge —
 // too rare; these bias new pieces toward countries already on the board.
@@ -78,6 +89,8 @@ const COLORS = {
   gridEdge: "rgba(148,163,255,0.28)",
   cityText: "#ffffff",
   countryBorder: "#fbbf24",
+  ghostFill: 0.16,        // ghost = the piece's own colour at low alpha...
+  ghostStroke: 0.85,      // ...with a strong dashed outline so the landing spot reads
   laneFill: 0.10,         // drop lane = a faint band under the falling piece...
   pinFill: 0.95,          // ...ending in a map pin where each column lands
   sea: "rgba(56,189,248,0.07)",        // faint sea wash over the map
@@ -365,6 +378,15 @@ let grounded = false; // lock delay: is the current piece resting on the stack?
                       // new piece / when it falls again / when it finally locks.
 let lockMs = 0;       // ms left on the lock-delay grace while grounded (0 = n/a).
 let lockResets = 0;   // move/rotate refreshes used this piece (capped LOCK_RESET_MAX).
+
+// Keyboard auto-repeat state (see KEY_DAS_MS / KEY_ARR_MS / KEY_SOFT_MS). `dir`
+// is the active horizontal direction (-1 left / +1 right / 0 none); heldLeft /
+// heldRight track which arrows are physically down so releasing the active one
+// can hand control back to the other (standard Tetris feel). `charged` flips
+// true once the DAS delay has elapsed and the move is repeating at ARR rate.
+// Timers accumulate the loop delta. All of this is torn down on keyup / blur /
+// pause / game over / restart so no repeat ever outlives its press.
+const keyHold = { dir: 0, heldLeft: false, heldRight: false, dasTimer: 0, charged: false, soft: false, softTimer: 0 };
 
 const boardCanvas = document.getElementById("board");
 const bctx = boardCanvas.getContext("2d");
@@ -779,6 +801,104 @@ function move(dx) {
   if (!collides(current, 0, dx)) {
     current.col += dx;
     onPieceShifted();
+  }
+}
+
+/* --------------------- Keyboard DAS/ARR auto-repeat ------------------- */
+// Is loop-driven keyboard auto-repeat on? (Settings › Key repeat, default on.)
+// When off, held ← / → / ↓ fall back to one step per OS key-repeat event — the
+// classic behaviour — so turning it off never leaves a key doing nothing.
+function keyRepeatEnabled() {
+  return typeof Settings === "undefined" || Settings.keyRepeat();
+}
+
+// Engage a horizontal direction: step once now and (re)start its DAS charge, so
+// a fresh press — or handing control from one arrow to the other — feels snappy.
+function engageDir(dir) {
+  keyHold.dir = dir;
+  keyHold.dasTimer = 0;
+  keyHold.charged = false;
+  move(dir);
+}
+
+// A ← / → keydown. Ignores the OS's own auto-repeat keydowns (the arrow is
+// already marked held) so DAS isn't reset mid-hold; the loop does the repeating.
+function startMoveHold(dir) {
+  if (dir < 0) {
+    if (keyHold.heldLeft) return;
+    keyHold.heldLeft = true;
+  } else {
+    if (keyHold.heldRight) return;
+    keyHold.heldRight = true;
+  }
+  engageDir(dir);   // the most-recently pressed direction takes over
+}
+
+// A ← / → keyup. If the released arrow was the active direction, hand control
+// to the other arrow when it is still held, else stop horizontal repeat.
+function releaseMoveHold(dir) {
+  if (dir < 0) keyHold.heldLeft = false;
+  else keyHold.heldRight = false;
+  if (keyHold.dir !== dir) return;              // the other arrow was driving — leave it
+  if (dir < 0 && keyHold.heldRight) engageDir(1);
+  else if (dir > 0 && keyHold.heldLeft) engageDir(-1);
+  else { keyHold.dir = 0; keyHold.dasTimer = 0; keyHold.charged = false; }
+}
+
+// A ↓ keydown: soft-drop once now, then the loop repeats at KEY_SOFT_MS. Ignores
+// OS auto-repeat keydowns so the cadence is the loop's, not the OS's.
+function startSoftHold() {
+  if (keyHold.soft) return;
+  keyHold.soft = true;
+  keyHold.softTimer = 0;
+  softDrop();
+}
+
+// Clear all held-key state. Called on keyup (per key), and wholesale on blur /
+// pause / game over / restart so a key held across one of those never keeps
+// repeating — mirrors the touch pad's padStopAllRepeats discipline.
+function resetKeyRepeat() {
+  keyHold.dir = 0;
+  keyHold.heldLeft = false;
+  keyHold.heldRight = false;
+  keyHold.dasTimer = 0;
+  keyHold.charged = false;
+  keyHold.soft = false;
+  keyHold.softTimer = 0;
+}
+
+// One frame of keyboard auto-repeat, called from loop() only during active play.
+// Horizontal: after DAS, repeat move(dir) every ARR ms (carrying the remainder so
+// the cadence stays true). Soft drop: repeat softDrop() every KEY_SOFT_MS. The
+// per-frame step counts are capped (COLS / ROWS) so a single huge frame delta —
+// e.g. the first frame back from a long stall — can't spin the loop; move() is a
+// no-op at a wall and softDrop just can't fall past the floor, so the cap only
+// bounds work, never changes the outcome. Read-only wrt score/board beyond the
+// same points move()/softDrop() already award.
+function tickKeyRepeat(delta) {
+  if (keyHold.dir !== 0) {
+    keyHold.dasTimer += delta;
+    if (!keyHold.charged) {
+      if (keyHold.dasTimer >= KEY_DAS_MS) {
+        keyHold.charged = true;
+        keyHold.dasTimer -= KEY_DAS_MS;
+        move(keyHold.dir);
+      }
+    } else {
+      let steps = 0;
+      while (keyHold.dasTimer >= KEY_ARR_MS && steps++ < COLS) {
+        keyHold.dasTimer -= KEY_ARR_MS;
+        move(keyHold.dir);
+      }
+    }
+  }
+  if (keyHold.soft) {
+    keyHold.softTimer += delta;
+    let steps = 0;
+    while (keyHold.softTimer >= KEY_SOFT_MS && steps++ < ROWS && !gameOver) {
+      keyHold.softTimer -= KEY_SOFT_MS;
+      softDrop();
+    }
   }
 }
 
@@ -1395,7 +1515,7 @@ function landingOffset() {
 // group this finds on the copy is one the current drop would newly create.
 function mergeHintCells() {
   if (!current) return null;
-  const g = ghostRow();
+  const g = landingOffset();
 
   // Copy the settled board one level deep (cells are replaced, never mutated)
   // and drop the current piece onto the copy at its landing row.
@@ -1866,7 +1986,7 @@ function draw() {
     // Ghost — the landing-position outline. Optional (Settings › Ghost piece);
     // drawing it is read-only, so skipping it changes nothing but the view.
     if (Settings.ghost()) {
-      const g = ghostRow();
+      const g = landingOffset();
       for (let r = 0; r < current.shape.length; r++) {
         for (let c = 0; c < current.shape[r].length; c++) {
           if (!current.shape[r][c]) continue;
@@ -1886,20 +2006,36 @@ function draw() {
           bctx.restore();
         }
       }
-      // Map pin: a round head with a point, sitting in the landing cell.
-      const px = bc * CELL + CELL / 2;
-      const py = landRow * CELL + CELL * 0.42;
-      const rad = CELL * 0.17;
-      bctx.globalAlpha = COLORS.pinFill;
-      bctx.fillStyle = country.color;
-      bctx.strokeStyle = "rgba(255,255,255,0.85)";
-      bctx.lineWidth = 1.5;
-      bctx.beginPath();
-      bctx.arc(px, py, rad, Math.PI * 0.8, Math.PI * 2.2);
-      bctx.lineTo(px, py + rad * 2.1);
-      bctx.closePath();
-      bctx.fill();
-      bctx.stroke();
+      // Map pin: a round head with a point, sitting at the bottom-centre of the
+      // piece's landing footprint. Compute the footprint's column span and lowest
+      // landing row from the shape (the per-cell `bc`/`br` above are loop-scoped).
+      let minBc = Infinity, maxBc = -Infinity, maxBr = -Infinity;
+      for (let r = 0; r < current.shape.length; r++) {
+        for (let c = 0; c < current.shape[r].length; c++) {
+          if (!current.shape[r][c]) continue;
+          const br = current.row + r + g, bc = current.col + c;
+          if (bc < minBc) minBc = bc;
+          if (bc > maxBc) maxBc = bc;
+          if (br > maxBr) maxBr = br;
+        }
+      }
+      if (maxBr >= 0) {
+        const px = ((minBc + maxBc) / 2 + 0.5) * CELL;
+        const py = maxBr * CELL + CELL * 0.42;
+        const rad = CELL * 0.17;
+        bctx.save();   // keep globalAlpha from leaking onto the active piece below
+        bctx.globalAlpha = COLORS.pinFill;
+        bctx.fillStyle = country.color;
+        bctx.strokeStyle = "rgba(255,255,255,0.85)";
+        bctx.lineWidth = 1.5;
+        bctx.beginPath();
+        bctx.arc(px, py, rad, Math.PI * 0.8, Math.PI * 2.2);
+        bctx.lineTo(px, py + rad * 2.1);
+        bctx.closePath();
+        bctx.fill();
+        bctx.stroke();
+        bctx.restore();
+      }
     }
     // Merge hint — glow the landing cells when a hard drop right now would
     // complete a city merge (or cascade into a continent clear). Optional and
@@ -2547,6 +2683,7 @@ function winSprint() {
 function endGame() {
   Music.pause();
   padStopAllRepeats();   // no held-direction repeat survives game over
+  resetKeyRepeat();      // nor any keyboard DAS/ARR auto-repeat
   Coachmarks.dismiss();  // clear any first-play hint so the game-over overlay is clean
 
   // Snapshot the final board, before any reset path, so the game-over overlay can
@@ -2687,6 +2824,7 @@ function loop(time = 0) {
       // is idempotent, so firing it here and at a lock the same frame is harmless.
       winSprint();
     } else {
+      tickKeyRepeat(delta);   // keyboard DAS/ARR auto-repeat (held ← / → / ↓)
       tickGravity(delta);
       // Endless: catch the score crossing the high-score line via soft-drop
       // points too (merge/row crossings are caught at the lock). One-shot.
@@ -3041,6 +3179,7 @@ function togglePause() {
     if (stats) stats.segMs = performance.now();   // start a fresh play segment
   }
   padStopAllRepeats();
+  resetKeyRepeat();   // no held-key auto-repeat survives a pause / resume
 }
 
 /* ------------------------------ Input --------------------------------- */
@@ -3095,15 +3234,30 @@ function onKey(e) {
   if (resumeMs > 0) return;
 
   switch (e.key) {
-    case "ArrowLeft": move(-1); e.preventDefault(); break;
-    case "ArrowRight": move(1); e.preventDefault(); break;
-    case "ArrowDown": softDrop(); e.preventDefault(); break;
+    // Held ← / → / ↓ auto-repeat via the loop (DAS/ARR) when Key repeat is on;
+    // otherwise each OS key-repeat keydown does a single step (classic feel).
+    case "ArrowLeft": if (keyRepeatEnabled()) startMoveHold(-1); else move(-1); e.preventDefault(); break;
+    case "ArrowRight": if (keyRepeatEnabled()) startMoveHold(1); else move(1); e.preventDefault(); break;
+    case "ArrowDown": if (keyRepeatEnabled()) startSoftHold(); else softDrop(); e.preventDefault(); break;
     case "ArrowUp":
     case "x":
     case "X": rotatePiece(); e.preventDefault(); break;
     case " ": hardDrop(); e.preventDefault(); break;
     case "c":
     case "C": holdPiece(); e.preventDefault(); break;
+    default: break;
+  }
+}
+
+// Releasing a held movement key stops its auto-repeat. Unconditional (not gated
+// on started / paused) so a key released after a pause or game over still clears
+// its held flag — resetKeyRepeat on those transitions is the belt, this is the
+// braces. Harmless when Key repeat is off: the flags were never set.
+function onKeyUp(e) {
+  switch (e.key) {
+    case "ArrowLeft": releaseMoveHold(-1); break;
+    case "ArrowRight": releaseMoveHold(1); break;
+    case "ArrowDown": keyHold.soft = false; keyHold.softTimer = 0; break;
     default: break;
   }
 }
@@ -3276,6 +3430,7 @@ function newGame() {
   sprintWon = false;
   resumeMs = 0;              // a fresh/restarted run never opens with a countdown
   resetLockDelay();          // no grace window carried into a fresh run
+  resetKeyRepeat();          // no held-key auto-repeat carried into a fresh run
   dropCounter = 0;
   lastTime = 0;
   dropInterval = Math.max(MIN_DROP_MS, BASE_DROP_MS - (level - 1) * DROP_STEP_MS);
@@ -3389,6 +3544,10 @@ el.overlayNameForm.addEventListener("submit", (e) => {
   saveHighScore();
 });
 document.addEventListener("keydown", onKey);
+document.addEventListener("keyup", onKeyUp);
+// If the window loses focus mid-hold the keyup may never arrive, so clear any
+// held-key auto-repeat (and any touch-pad repeat) defensively on blur.
+window.addEventListener("blur", () => { resetKeyRepeat(); padStopAllRepeats(); });
 
 // Auto-pause when the tab/app is backgrounded (a phone call, lock, or app
 // switch) so a running game is never lost. Only ever pauses — it never resumes

@@ -39,6 +39,10 @@
                       so a last-moment slide / rotate into a merge slot works
                       (modern-Tetris feel, with a capped move-reset). Speed
                       players can turn it off for instant lock-on-landing.
+     • Key repeat   — (default ON) loop-driven DAS/ARR auto-repeat for a held
+                      ← / → (and a steady soft-drop for held ↓), so sliding a
+                      piece across feels smooth instead of mushy OS key-repeat.
+                      Off = one step per key-repeat event (classic).
      • Starting lvl — endless play may begin at level 1–10 so veterans can
                       skip the slow open. (Daily always starts at level 1 so
                       the day's scores stay comparable — game.js enforces that.)
@@ -54,7 +58,7 @@ window.Settings = (function () {
   const KEY = "atlasdrop.settings";
   const MIN_LEVEL = 1;
   const MAX_LEVEL = 10;
-  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, mergeReady: true, grid: true, presence: false, cbMarkers: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, lockDelay: true, startLevel: 1 };
+  const DEFAULTS = { ghost: true, nextGhost: false, mergeHint: true, mergeReady: true, grid: true, presence: false, cbMarkers: false, hints: true, typeTint: true, levelFx: true, resumeCountdown: true, lockDelay: true, keyRepeat: true, startLevel: 1 };
 
   // Round and clamp an arbitrary value to a valid starting level (1–10).
   function clampLevel(n) {
@@ -66,7 +70,7 @@ window.Settings = (function () {
   // Read persisted settings, tolerating missing / corrupt / partial / legacy
   // JSON — any field that is absent or the wrong type falls back to its default.
   function load() {
-    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, mergeReady: DEFAULTS.mergeReady, grid: DEFAULTS.grid, presence: DEFAULTS.presence, cbMarkers: DEFAULTS.cbMarkers, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, lockDelay: DEFAULTS.lockDelay, startLevel: DEFAULTS.startLevel };
+    const s = { ghost: DEFAULTS.ghost, nextGhost: DEFAULTS.nextGhost, mergeHint: DEFAULTS.mergeHint, mergeReady: DEFAULTS.mergeReady, grid: DEFAULTS.grid, presence: DEFAULTS.presence, cbMarkers: DEFAULTS.cbMarkers, hints: DEFAULTS.hints, typeTint: DEFAULTS.typeTint, levelFx: DEFAULTS.levelFx, resumeCountdown: DEFAULTS.resumeCountdown, lockDelay: DEFAULTS.lockDelay, keyRepeat: DEFAULTS.keyRepeat, startLevel: DEFAULTS.startLevel };
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
@@ -84,6 +88,7 @@ window.Settings = (function () {
           if (typeof p.levelFx === "boolean") s.levelFx = p.levelFx;
           if (typeof p.resumeCountdown === "boolean") s.resumeCountdown = p.resumeCountdown;
           if (typeof p.lockDelay === "boolean") s.lockDelay = p.lockDelay;
+          if (typeof p.keyRepeat === "boolean") s.keyRepeat = p.keyRepeat;
           if (p.startLevel != null) s.startLevel = clampLevel(p.startLevel);
         }
       }
@@ -121,6 +126,7 @@ window.Settings = (function () {
   const levelFxBtn = hasDoc ? document.getElementById("set-levelfx") : null;
   const resumeBtn = hasDoc ? document.getElementById("set-resume") : null;
   const lockDelayBtn = hasDoc ? document.getElementById("set-lockdelay") : null;
+  const keyRepeatBtn = hasDoc ? document.getElementById("set-keyrepeat") : null;
   const levelVal = hasDoc ? document.getElementById("set-level-val") : null;
   const levelDec = hasDoc ? document.getElementById("set-level-dec") : null;
   const levelInc = hasDoc ? document.getElementById("set-level-inc") : null;
@@ -149,6 +155,7 @@ window.Settings = (function () {
     reflectToggle(levelFxBtn, state.levelFx);
     reflectToggle(resumeBtn, state.resumeCountdown);
     reflectToggle(lockDelayBtn, state.lockDelay);
+    reflectToggle(keyRepeatBtn, state.keyRepeat);
     if (levelVal) levelVal.textContent = String(state.startLevel);
     if (levelDec) levelDec.disabled = state.startLevel <= MIN_LEVEL;
     if (levelInc) levelInc.disabled = state.startLevel >= MAX_LEVEL;
@@ -173,6 +180,7 @@ window.Settings = (function () {
   function setLevelFx(on) { state.levelFx = !!on; save(); reflect(); }
   function setResumeCountdown(on) { state.resumeCountdown = !!on; save(); reflect(); }
   function setLockDelay(on) { state.lockDelay = !!on; save(); reflect(); }
+  function setKeyRepeat(on) { state.keyRepeat = !!on; save(); reflect(); }
   function setStartLevel(n) { state.startLevel = clampLevel(n); save(); reflect(); }
 
   /* ------------------------------ API ------------------------------- */
@@ -206,6 +214,7 @@ window.Settings = (function () {
   if (levelFxBtn) levelFxBtn.addEventListener("click", () => setLevelFx(!state.levelFx));
   if (resumeBtn) resumeBtn.addEventListener("click", () => setResumeCountdown(!state.resumeCountdown));
   if (lockDelayBtn) lockDelayBtn.addEventListener("click", () => setLockDelay(!state.lockDelay));
+  if (keyRepeatBtn) keyRepeatBtn.addEventListener("click", () => setKeyRepeat(!state.keyRepeat));
   if (levelDec) levelDec.addEventListener("click", () => setStartLevel(state.startLevel - 1));
   if (levelInc) levelInc.addEventListener("click", () => setStartLevel(state.startLevel + 1));
   if (hasDoc) {
@@ -230,6 +239,7 @@ window.Settings = (function () {
     levelFx: () => state.levelFx,
     resumeCountdown: () => state.resumeCountdown,
     lockDelay: () => state.lockDelay,
+    keyRepeat: () => state.keyRepeat,
     startLevel: () => state.startLevel,
     open,
     close,

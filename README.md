@@ -132,7 +132,8 @@ colour bars under the Hold / Next preview pieces), the **level-up effects**
 board when you unpause, on by default — see below), and the **lock delay**
 (a short grace window before a resting piece locks, with a capped move-reset, so
 you can still slide or rotate it into a merge slot at the last moment — on by
-default; see below)
+default; see below), and **key repeat** (hold ← / → to auto-shift and ↓ for a
+steady soft drop, a smooth clock-driven DAS/ARR — on by default; see below)
 on or off, pick a **board theme** (see below), and set a **starting level (1–10)**
 for endless play so veterans can skip the slow open — it takes effect on your next
 game, and the Daily Challenge always starts at level 1 so its scores stay
@@ -285,6 +286,12 @@ starts only after your first input (browser autoplay rules). Toggle it with the
 | R | Restart |
 | M | Mute music |
 | Esc | Close Study / Settings |
+
+Holding **← / →** auto-shifts the piece — one step, then a short delay, then a
+fast repeat (DAS/ARR) — and holding **↓** soft-drops at a steady rate. This runs
+off the game's own clock for a consistent feel on any machine and only repeats the
+same moves the keys already make (no effect on scoring or the piece sequence). Turn
+it off in **Settings › Key repeat** for one step per press.
 
 On a phone or tablet, an **on-screen control pad** appears below the board:
 **◀ ▶** to move (press and hold to repeat), **⟳** rotate, **▼** soft drop (hold
